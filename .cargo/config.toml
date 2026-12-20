@@ -1,5 +1,5 @@
 [build]
-target = "wasm32-wasip2"
+target = "wasm32-wasip3"
 
 [net]
 git-fetch-with-cli = true

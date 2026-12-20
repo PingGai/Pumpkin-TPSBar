@@ -7,18 +7,18 @@ mod metrics;
 mod runtime;
 mod state;
 
-use std::{path::PathBuf, sync::Mutex};
+use std::{mem, path::PathBuf, sync::Mutex};
 
 use pumpkin_plugin_api::{
     Context, Plugin, PluginMetadata,
-    events::EventPriority,
+    events::{EventPriority, unregister_event_handler},
     permission::{Permission, PermissionDefault, PermissionLevel},
     permissions, scheduler,
 };
 
 use crate::{
     config::load_or_create,
-    events::LeaveHandler,
+    events::{JoinHandler, LeaveHandler},
     i18n::{Localizer, diagnostic},
     runtime::{
         PERMISSION_NODE, RuntimeState, SharedRuntime, lock, new_shared_runtime, refresh_all,
@@ -35,6 +35,7 @@ const BUILD_VERSION: &str = match option_env!("TPSBAR_BUILD_VERSION") {
 struct TpsBarPlugin {
     runtime: SharedRuntime,
     refresh_task_id: Mutex<Option<u32>>,
+    event_handler_ids: Mutex<Vec<u32>>,
 }
 
 impl Plugin for TpsBarPlugin {
@@ -42,6 +43,7 @@ impl Plugin for TpsBarPlugin {
         Self {
             runtime: new_shared_runtime(),
             refresh_task_id: Mutex::new(None),
+            event_handler_ids: Mutex::new(Vec::new()),
         }
     }
 
@@ -59,13 +61,17 @@ impl Plugin for TpsBarPlugin {
         }
     }
 
-    fn on_load(&self, context: Context) -> pumpkin_plugin_api::Result<()> {
+    async fn on_load(&self, context: Context) -> pumpkin_plugin_api::Result<()> {
         let data_folder = PathBuf::from(context.get_data_folder());
         let loaded_config = load_or_create(&data_folder)?;
         if let Some(warning) = &loaded_config.warning {
             tracing::warn!(%warning);
         }
-        tracing::info!(path = %loaded_config.path.display(), "{}", diagnostic(&loaded_config.config.fallback_locale, "config.loaded", &[]));
+        tracing::info!(
+            path = %loaded_config.path.display(),
+            "{}",
+            diagnostic(&loaded_config.config.fallback_locale, "config.loaded", &[])
+        );
 
         let localizer = Localizer::load()?;
         let state_store =
@@ -77,6 +83,19 @@ impl Plugin for TpsBarPlugin {
 
         let refresh_interval_ticks = loaded_config.config.refresh_interval_ticks;
         let permission_level = permission_level(loaded_config.config.permission.default_op_level);
+        let permission_description = localizer.message(
+            &loaded_config.config.fallback_locale,
+            &loaded_config.config.fallback_locale,
+            "diagnostic.permission.description",
+            &[],
+        );
+        context.register_permission(&Permission {
+            node: PERMISSION_NODE.to_string(),
+            description: permission_description,
+            default: PermissionDefault::Op(permission_level),
+            children: vec![],
+        })?;
+
         *lock(&self.runtime) = RuntimeState::initialized(
             loaded_config.config,
             localizer,
@@ -84,54 +103,58 @@ impl Plugin for TpsBarPlugin {
             state_store,
         );
 
-        context.register_permission(&Permission {
-            node: PERMISSION_NODE.to_string(),
-            description: {
-                let state = lock(&self.runtime);
-                state.localizer.message(
-                    &state.config.fallback_locale,
-                    &state.config.fallback_locale,
-                    "diagnostic.permission.description",
-                    &[],
-                )
+        context
+            .register_command(
+                commands::build(self.runtime.clone()),
+                PERMISSION_NODE.to_string(),
+            )
+            .await;
+
+        let join_handler_id = context.register_event_handler(
+            JoinHandler {
+                runtime: self.runtime.clone(),
             },
-            default: PermissionDefault::Op(permission_level),
-            children: vec![],
-        })?;
-        context.register_command(commands::build(self.runtime.clone()), PERMISSION_NODE);
-        context.register_event_handler(
+            EventPriority::Normal,
+            false,
+        );
+        let leave_handler_id = context.register_event_handler(
             LeaveHandler {
                 runtime: self.runtime.clone(),
             },
             EventPriority::Normal,
             false,
-        )?;
+        );
+        *self
+            .event_handler_ids
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) =
+            vec![join_handler_id, leave_handler_id];
 
         let runtime = self.runtime.clone();
         let refresh_task_id =
             scheduler::schedule_repeating_task(1, refresh_interval_ticks, move |server| {
-                refresh_all(&server, &runtime);
+                let runtime = runtime.clone();
+                async move {
+                    refresh_all(&server, &runtime).await;
+                }
             });
         *self
             .refresh_task_id
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(refresh_task_id);
 
+        let fallback_locale = lock(&self.runtime).config.fallback_locale.clone();
         tracing::info!(
             version = BUILD_VERSION,
             refresh_interval_ticks,
             permission = PERMISSION_NODE,
             "{}",
-            diagnostic(
-                &lock(&self.runtime).config.fallback_locale,
-                "plugin.loaded",
-                &[]
-            )
+            diagnostic(&fallback_locale, "plugin.loaded", &[])
         );
         Ok(())
     }
 
-    fn on_unload(&self, _context: Context) -> pumpkin_plugin_api::Result<()> {
+    async fn on_unload(&self, _context: Context) -> pumpkin_plugin_api::Result<()> {
         let task_id = self
             .refresh_task_id
             .lock()
@@ -140,15 +163,24 @@ impl Plugin for TpsBarPlugin {
         if let Some(task_id) = task_id {
             scheduler::cancel_task(task_id);
         }
-        let result = shutdown(&self.runtime);
-        tracing::info!(
-            "{}",
-            diagnostic(
-                &lock(&self.runtime).config.fallback_locale,
-                "plugin.unloaded",
-                &[]
-            )
+        let handler_ids = mem::take(
+            &mut *self
+                .event_handler_ids
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
         );
+        for handler_id in handler_ids {
+            let _ = unregister_event_handler(handler_id);
+        }
+
+        let (was_initialized, fallback_locale) = {
+            let state = lock(&self.runtime);
+            (state.is_initialized(), state.config.fallback_locale.clone())
+        };
+        let result = shutdown(&self.runtime).await;
+        if was_initialized {
+            tracing::info!("{}", diagnostic(&fallback_locale, "plugin.unloaded", &[]));
+        }
         result
     }
 }

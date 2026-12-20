@@ -44,6 +44,9 @@ impl PersistentState {
     pub fn is_enabled(&self, player: PlayerKey) -> bool {
         self.enabled_players.contains(&player)
     }
+    pub fn has_enabled_players(&self) -> bool {
+        !self.enabled_players.is_empty()
+    }
     pub fn metric(&self, player: PlayerKey, default: BarMetric) -> BarMetric {
         self.metric_overrides
             .get(&player.storage_key())

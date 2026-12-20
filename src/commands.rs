@@ -1,8 +1,7 @@
 use pumpkin_plugin_api::{
     Server,
-    command::CommandNode,
-    command_wit::{CommandError, CommandSender, ConsumedArgs},
-    commands::{Command, CommandHandler},
+    command::{Command, CommandError, CommandNode, CommandSender, ConsumedArgs},
+    commands::CommandHandler,
     text::{NamedColor, TextComponent},
 };
 
@@ -53,13 +52,13 @@ struct ToggleHandler {
 }
 
 impl CommandHandler for ToggleHandler {
-    fn handle(
+    async fn handle(
         &self,
         sender: CommandSender,
         server: Server,
         _args: ConsumedArgs,
     ) -> Result<i32, CommandError> {
-        if !sender.has_permission(&server, PERMISSION_NODE) {
+        if !sender.has_permission(PERMISSION_NODE.to_string()).await {
             return Err(CommandError::CommandFailed(colored_message(
                 &sender_message(&self.runtime, &sender, "player.error.permission_denied"),
                 NamedColor::Red,
@@ -120,9 +119,9 @@ impl CommandHandler for ToggleHandler {
             message
         };
         if enabled {
-            refresh_player(&server, player, &self.runtime);
+            refresh_player(&server, player, &self.runtime).await;
         } else {
-            remove_bar(&self.runtime, key);
+            remove_bar(&self.runtime, key).await;
         }
         sender.send_message(colored_message(
             &message,
@@ -142,13 +141,13 @@ struct SetMetricHandler {
 }
 
 impl CommandHandler for SetMetricHandler {
-    fn handle(
+    async fn handle(
         &self,
         sender: CommandSender,
         server: Server,
         _args: ConsumedArgs,
     ) -> Result<i32, CommandError> {
-        if !sender.has_permission(&server, PERMISSION_NODE) {
+        if !sender.has_permission(PERMISSION_NODE.to_string()).await {
             return Err(CommandError::CommandFailed(colored_message(
                 &sender_message(&self.runtime, &sender, "player.error.permission_denied"),
                 NamedColor::Red,
@@ -166,7 +165,7 @@ impl CommandHandler for SetMetricHandler {
         };
         let key = player_key(&player);
         let locale = player.get_locale();
-        let message = {
+        let (message, is_enabled) = {
             let mut state = lock(&self.runtime);
             let previous = state.persistent_state.set_metric(key, self.metric);
             let store = state.state_store.clone();
@@ -183,7 +182,7 @@ impl CommandHandler for SetMetricHandler {
                     NamedColor::Red,
                 )));
             }
-            state.localizer.message(
+            let message = state.localizer.message(
                 &locale,
                 &state.config.fallback_locale,
                 "player.command.metric_set",
@@ -196,9 +195,12 @@ impl CommandHandler for SetMetricHandler {
                         &[],
                     ),
                 )],
-            )
+            );
+            (message, state.persistent_state.is_enabled(key))
         };
-        refresh_player(&server, player, &self.runtime);
+        if is_enabled {
+            refresh_player(&server, player, &self.runtime).await;
+        }
         sender.send_message(colored_message(&message, NamedColor::Green));
         Ok(1)
     }
