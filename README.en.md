@@ -14,7 +14,7 @@ TPS: 20.00  MSPT: 19.24 ms  PING: 8 ms
 
 The interface layout is inspired by the familiar TPSBar design in Purpur.
 
-The current stable release is **[v0.3+0.2.1](https://github.com/PingGai/Pumpkin-TPSBar/releases/tag/v0.3%2B0.2.1)** for Pumpkin 0.2.1. The previous release is [v0.2+0.2.1](https://github.com/PingGai/Pumpkin-TPSBar/releases/tag/v0.2%2B0.2.1).
+Current `main` targets **Pumpkin 0.3.0** (`0.3` development line). The latest published stable release is **[v0.3+0.2.1](https://github.com/PingGai/Pumpkin-TPSBar/releases/tag/v0.3%2B0.2.1)** for Pumpkin 0.2.1; the previous release is [v0.2+0.2.1](https://github.com/PingGai/Pumpkin-TPSBar/releases/tag/v0.2%2B0.2.1).
 
 ## Features
 
@@ -35,7 +35,7 @@ The current stable release is **[v0.3+0.2.1](https://github.com/PingGai/Pumpkin-
 | --- | --- | --- |
 | `tpsbar:command.toggle` | `op level 3` | Toggle the sender's TPSBar and select a personal progress metric |
 
-Pumpkin v0.2's permission WIT defines a node as a full name (for example, `minecraft:command.gamemode`). The host registers the supplied string as-is. TPSBar registers `tpsbar:command.toggle` in the `plugin-namespace:node` form, rather than Bukkit/Paper's dot-separated form. The default operator level can be set from `0` to `4`; level `0` makes it available to regular players by default.
+Pumpkin's permission WIT defines a node as a full name (for example, `minecraft:command.gamemode`). The host registers the supplied string as-is. TPSBar registers `tpsbar:command.toggle` in the `plugin-namespace:node` form, rather than Bukkit/Paper's dot-separated form. The default operator level can be set from `0` to `4`; level `0` makes it available to regular players by default.
 
 ## Configuration and data
 
@@ -68,27 +68,27 @@ Pumpkin checks command permissions before invoking the plugin. Unknown-command o
 
 ## Building
 
-Rust 1.96 or later and the `wasm32-wasip2` target are required. `rust-toolchain.toml` pins the verified Rust 1.97.1 toolchain:
+Rust 1.100 or later and the `wasm32-wasip3` target are required. `rust-toolchain.toml` pins the verified Rust 1.100.1 toolchain:
 
-The Plugin API is pinned to the Pumpkin `0.2.1` tag at commit `224f9f8144ca53a8d0800acb87607d714196e2a6`, so local and CI builds use the same upstream source.
+The Plugin API is pinned to the Pumpkin `0.3.0+26.4-26.70` tag at commit `6f6321a824462476d958f854b29c11bf005e6993` (`pumpkin:plugin@0.2.0` async WIT / WASIp3), so local and CI builds use the same upstream source.
 
 ```powershell
-rustup target add wasm32-wasip2
-cargo +1.97.1 fmt --check
-cargo +1.97.1 test --target x86_64-pc-windows-msvc
-cargo +1.97.1 clippy --target x86_64-pc-windows-msvc --all-targets -- -D warnings
-cargo +1.97.1 build --release
+rustup target add wasm32-wasip3
+cargo +1.100.1 fmt --check
+cargo +1.100.1 test --locked --target x86_64-pc-windows-msvc
+cargo +1.100.1 clippy --locked --target x86_64-pc-windows-msvc --all-targets -- -D warnings
+cargo +1.100.1 build --locked --release
 ```
 
-`.cargo/config.toml` sets `wasm32-wasip2` as the default target. `build/version.txt` is the single release-line source and currently contains `0.3`; Cargo metadata stays at `0.3.0`. Cargo's raw output is written to `target/wasm32-wasip2/release/tpsbar.wasm`.
+`.cargo/config.toml` sets `wasm32-wasip3` as the default target. `build/version.txt` is the single release-line source and currently contains `0.3`; Cargo metadata stays at `0.3.0`. Cargo's raw output is written to `target/wasm32-wasip3/release/tpsbar.wasm`.
 
-For a local development snapshot, run `.\build\build.ps1`; it writes `tpsbar-0.3.0-dev.<12-digit timestamp>+0.2.1.wasm` to `publish/`. For a release, run `.\build\build.ps1 -Release -OutputDirectory ..\..\OUTPUT\tpsbar` to create `tpsbar-v0.3+0.2.1.wasm`. GitHub Actions calls the same build script: non-tag builds use timestamped snapshots, while a matching `v0.3+0.2.1` tag uses the release version. The ZIP distribution includes the same WASM, the project license, and third-party licenses.
+For a local development snapshot, run `.\build\build.ps1`; it writes `tpsbar-0.3.0-dev.<12-digit timestamp>+0.3.0.wasm` to `publish/`. For a release, run `.\build\build.ps1 -Release -OutputDirectory ..\..\OUTPUT\tpsbar` to create `tpsbar-v0.3+0.3.0.wasm`. GitHub Actions calls the same build script: non-tag builds use timestamped snapshots, while a matching `v0.3+0.3.0` tag uses the release version. The ZIP distribution includes the same WASM, the project license, and third-party licenses.
 
 GitHub Actions runs formatting, tests, Clippy, and a WASM release build on pushes, pull requests, and manual dispatches, then uploads the WASM artifact for download.
 
 ### Pumpkin compatibility
 
-Cross-platform support through [PumpkinMC](https://pumpkinmc.org/). Supported Pumpkin version: `0.2.1`.
+Cross-platform support through [PumpkinMC](https://pumpkinmc.org/). Supported Pumpkin version: `0.3.0` (`0.3.0+26.4-26.70`).
 
 ## Installation
 
@@ -98,7 +98,7 @@ Open a terminal in the directory containing the Pumpkin executable and install w
 ppm install 0Y9WQt4l
 ```
 
-Alternatively, place `tpsbar-v0.2+0.2.1.wasm` from the Release in Pumpkin's plugin directory and start the server. On first load, Pumpkin asks for the plugin's two private data-directory permissions. TPSBar requests only:
+Alternatively, place `tpsbar-v0.3+0.3.0.wasm` (or `tpsbar-v0.3+0.2.1.wasm` for Pumpkin 0.2.1) from the Release in Pumpkin's plugin directory and start the server. On first load, Pumpkin asks for the plugin's two private data-directory permissions. TPSBar requests only:
 
 - `fs.read.data`
 - `fs.write.data`

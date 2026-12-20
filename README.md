@@ -14,7 +14,7 @@ TPS: 20.00  MSPT: 19.24 ms  PING: 8 ms
 
 界面布局参考 Purpur 的 TPSBar 使用习惯。
 
-当前稳定版本为 **[v0.3+0.2.1](https://github.com/PingGai/Pumpkin-TPSBar/releases/tag/v0.3%2B0.2.1)**，兼容 Pumpkin 0.2.1；上一版本为 [v0.2+0.2.1](https://github.com/PingGai/Pumpkin-TPSBar/releases/tag/v0.2%2B0.2.1)。
+当前 main 已适配 **Pumpkin 0.3.0**（开发线 `0.3`）；最近正式版本为 **[v0.3+0.2.1](https://github.com/PingGai/Pumpkin-TPSBar/releases/tag/v0.3%2B0.2.1)**（兼容 Pumpkin 0.2.1），上一版本为 [v0.2+0.2.1](https://github.com/PingGai/Pumpkin-TPSBar/releases/tag/v0.2%2B0.2.1)。
 
 ## 功能
 
@@ -35,7 +35,7 @@ TPS: 20.00  MSPT: 19.24 ms  PING: 8 ms
 | --- | --- | --- |
 | `tpsbar:command.toggle` | `op level 3` | 切换自己的 TPSBar 和个人进度指标 |
 
-Pumpkin v0.2 的权限 WIT 将权限节点定义为完整名称（例如 `minecraft:command.gamemode`）。注册时会原样使用节点字符串；本插件注册 `tpsbar:command.toggle`，格式为 `插件命名空间:节点`，不是 Bukkit/Paper 常见的点号格式。默认操作等级可在配置中设为 `0..4`；设为 `0` 等同普通玩家默认可用。
+Pumpkin 权限 WIT 将权限节点定义为完整名称（例如 `minecraft:command.gamemode`）。注册时会原样使用节点字符串；本插件注册 `tpsbar:command.toggle`，格式为 `插件命名空间:节点`，不是 Bukkit/Paper 常见的点号格式。默认操作等级可在配置中设为 `0..4`；设为 `0` 等同普通玩家默认可用。
 
 ## 配置与数据
 
@@ -68,27 +68,27 @@ TPSBar 根据每名玩家客户端上报的 locale 在 `zh_cn` 和 `en_us` 之�
 
 ## 构建
 
-要求 Rust 1.96 或更高版本，并安装 `wasm32-wasip2` 目标。项目通过 `rust-toolchain.toml` 固定为已验证的 Rust 1.97.1：
+要求 Rust 1.100 或更高版本，并安装 `wasm32-wasip3` 目标。项目通过 `rust-toolchain.toml` 固定为已验证的 Rust 1.100.1：
 
-Plugin API 固定在 Pumpkin `0.2.1` 标签提交 `224f9f8144ca53a8d0800acb87607d714196e2a6`，本地与 CI 构建都会使用这份上游代码。
+Plugin API 固定在 Pumpkin `0.3.0+26.4-26.70` 标签提交 `6f6321a824462476d958f854b29c11bf005e6993`（`pumpkin:plugin@0.2.0` 异步 WIT / WASIp3），本地与 CI 构建都会使用这份上游代码。
 
 ```powershell
-rustup target add wasm32-wasip2
-cargo +1.97.1 fmt --check
-cargo +1.97.1 test --target x86_64-pc-windows-msvc
-cargo +1.97.1 clippy --target x86_64-pc-windows-msvc --all-targets -- -D warnings
-cargo +1.97.1 build --release
+rustup target add wasm32-wasip3
+cargo +1.100.1 fmt --check
+cargo +1.100.1 test --locked --target x86_64-pc-windows-msvc
+cargo +1.100.1 clippy --locked --target x86_64-pc-windows-msvc --all-targets -- -D warnings
+cargo +1.100.1 build --locked --release
 ```
 
-`.cargo/config.toml` 已将默认目标设为 `wasm32-wasip2`。`build/version.txt` 是唯一的发布线版本来源，当前为 `0.3`；Cargo 元数据固定为 `0.3.0`。Cargo 原始构建产物位于 `target/wasm32-wasip2/release/tpsbar.wasm`。
+`.cargo/config.toml` 已将默认目标设为 `wasm32-wasip3`。`build/version.txt` 是唯一的发布线版本来源，当前为 `0.3`；Cargo 元数据固定为 `0.3.0`。Cargo 原始构建产物位于 `target/wasm32-wasip3/release/tpsbar.wasm`。
 
-本地开发构建可运行 `.\build\build.ps1`，生成 `tpsbar-0.3.0-dev.<12位时间戳>+0.2.1.wasm` 到 `publish/`。正式构建可运行 `.\build\build.ps1 -Release -OutputDirectory ..\..\OUTPUT\tpsbar`，生成 `tpsbar-v0.3+0.2.1.wasm`。GitHub Actions 调用同一构建脚本：非 tag 构建使用时间戳快照，匹配的 `v0.3+0.2.1` tag 使用正式版本。完整 ZIP 分发包包含同名 WASM、主许可证和第三方许可证。
+本地开发构建可运行 `.\build\build.ps1`，生成 `tpsbar-0.3.0-dev.<12位时间戳>+0.3.0.wasm` 到 `publish/`。正式构建可运行 `.\build\build.ps1 -Release -OutputDirectory ..\..\OUTPUT\tpsbar`，生成 `tpsbar-v0.3+0.3.0.wasm`。GitHub Actions 调用同一构建脚本：非 tag 构建使用时间戳快照，匹配的 `v0.3+0.3.0` tag 使用正式版本。完整 ZIP 分发包包含同名 WASM、主许可证和第三方许可证。
 
 GitHub Actions 会在 push、Pull Request 和手动触发时运行格式检查、测试、Clippy，并上传可下载的 WASM 构建产物。
 
 ### Pumpkin 兼容性
 
-[PumpkinMC](https://pumpkinmc.org/) 跨平台支持，支持的 Pumpkin 版本为 `0.2.1`。
+[PumpkinMC](https://pumpkinmc.org/) 跨平台支持，支持的 Pumpkin 版本为 `0.3.0`（`0.3.0+26.4-26.70`）。
 
 ## 安装
 
@@ -98,7 +98,7 @@ GitHub Actions 会在 push、Pull Request 和手动触发时运行格式检查�
 ppm install 0Y9WQt4l
 ```
 
-也可以将 Release 中的 `tpsbar-v0.2+0.2.1.wasm` 放入 Pumpkin 的插件目录并启动服务端。首次加载时，Pumpkin 会请求批准插件的两个私有数据目录权限。插件只申请：
+也可以将 Release 中对应 Pumpkin 版本的 `tpsbar-v0.3+0.3.0.wasm`（或 Pumpkin 0.2.1 对应的 `tpsbar-v0.3+0.2.1.wasm`）放入 Pumpkin 的插件目录并启动服务端。首次加载时，Pumpkin 会请求批准插件的两个私有数据目录权限。插件只申请：
 
 - `fs.read.data`
 - `fs.write.data`

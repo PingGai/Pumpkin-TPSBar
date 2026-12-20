@@ -1,5 +1,13 @@
 # 更新记录
 
+## v0.3 开发版 + Pumpkin 0.3.0 - 2026-12-20
+
+- feat(compat): 适配 Pumpkin `0.3.0+26.4-26.70`（`pumpkin:plugin@0.2.0` 异步 WIT 与 `wasm32-wasip3`），更新生命周期、命令、事件、定时任务与 BossBar 异步调用，并将工具链与 CI 升至 Rust `1.100.1` / Adapt to Pumpkin `0.3.0+26.4-26.70` (`pumpkin:plugin@0.2.0` async WIT and `wasm32-wasip3`) across lifecycle, commands, events, scheduler, and BossBar calls, and upgrade the toolchain and CI to Rust `1.100.1`.
+- fix(runtime): 防止加载失败后卸载回调写入未初始化状态；修复异步刷新期间可能出现的重复或残留 BossBar、并发误删新 BossBar 与颜色重复发包问题，并在玩家加入时立即清理旧条并恢复显示 / Guard `on_unload` against saving uninitialized state after failed loads, prevent async refresh races and redundant color updates, and immediately refresh on player join.
+- fix(display): 清洗负零、负数与非有限 MSPT 显示值，避免标题出现 `-0.00` 或 `NaN` / Sanitize negative zero, negative, and non-finite MSPT values before formatting titles.
+- fix(config): 配置校验失败时按已解析的 `fallback_locale` 输出完整诊断信息，并在默认配置写入失败时清理半截文件 / Format validation fallback warnings consistently with the parsed `fallback_locale` and remove partial default config files on write error.
+- fix(docs): 修正中英 README 安装章节残留的 `v0.2` 文件名并补充 Pumpkin `0.3.0` 兼容说明，为 CI 测试与 Clippy 补齐 `--locked` / Fix stale `v0.2` filename in README install instructions, document Pumpkin `0.3.0` compatibility, and pass `--locked` in CI.
+
 ## v0.3+0.2.1 - 2026-10-31
 
 - feat(commands): 新增带补全的 `/tpsbar empty=toggle`，与空参数共用个人开关；仅显式使用子命令时提示可以省略参数 / Add a suggested explicit toggle command and show the shorter-form tip only when the subcommand is used.

@@ -18,9 +18,9 @@ New commits use Conventional Commits with Chinese first and English second, sepa
 提交前运行 / Before committing:
 
 ```powershell
-rustup run 1.97.1 cargo fmt --all -- --check
-rustup run 1.97.1 cargo test --locked --target x86_64-pc-windows-msvc
-rustup run 1.97.1 cargo clippy --locked --target x86_64-pc-windows-msvc --all-targets -- -D warnings
+rustup run 1.100.1 cargo fmt --all -- --check
+rustup run 1.100.1 cargo test --locked --target x86_64-pc-windows-msvc
+rustup run 1.100.1 cargo clippy --locked --target x86_64-pc-windows-msvc --all-targets -- -D warnings
 ```
 
 Linux 使用 `x86_64-unknown-linux-gnu` 主机目标。发布构建使用 `build/build.ps1 -Release`，并先运行 `scripts/update-licenses.ps1` 同步锁定依赖的许可证。普通构建不带 `-Release`，输出带时间戳的开发版。
