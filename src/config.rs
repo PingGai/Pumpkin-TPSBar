@@ -163,24 +163,32 @@ pub fn load_or_create(data_folder: &Path) -> Result<ConfigLoadResult, String> {
     create_default_file_if_missing(&path, &fallback)?;
     let raw =
         fs::read_to_string(&path).map_err(|error| config_io_error(&path, &error, &fallback))?;
-    let result = toml::from_str::<Config>(&raw)
-        .map_err(|error| error.to_string())
-        .and_then(|config| {
-            config.validate()?;
-            Ok(config)
-        });
-    match result {
-        Ok(config) => Ok(ConfigLoadResult {
-            config,
-            warning: None,
-            path,
-        }),
+    match toml::from_str::<Config>(&raw) {
+        Ok(config) => match config.validate() {
+            Ok(()) => Ok(ConfigLoadResult {
+                config,
+                warning: None,
+                path,
+            }),
+            Err(error) => Ok(ConfigLoadResult {
+                warning: Some(diagnostic(
+                    &config.fallback_locale,
+                    "config.fallback",
+                    &[("path", &path.display().to_string()), ("error", &error)],
+                )),
+                config: Config::default(),
+                path,
+            }),
+        },
         Err(error) => Ok(ConfigLoadResult {
             config: Config::default(),
             warning: Some(diagnostic(
                 &fallback,
                 "config.fallback",
-                &[("path", &path.display().to_string()), ("error", &error)],
+                &[
+                    ("path", &path.display().to_string()),
+                    ("error", &error.to_string()),
+                ],
             )),
             path,
         }),
@@ -205,9 +213,15 @@ fn create_default_file_if_missing(path: &Path, locale: &str) -> Result<(), Strin
         Err(error) if error.kind() == ErrorKind::AlreadyExists => return Ok(()),
         Err(error) => return Err(config_io_error(path, &error, locale)),
     };
-    file.write_all(DEFAULT_CONFIG_TEMPLATE.as_bytes())
-        .and_then(|()| file.sync_all())
-        .map_err(|error| config_io_error(path, &error, locale))
+    let write_result = file
+        .write_all(DEFAULT_CONFIG_TEMPLATE.as_bytes())
+        .and_then(|()| file.sync_all());
+    if let Err(error) = write_result {
+        drop(file);
+        let _ = fs::remove_file(path);
+        return Err(config_io_error(path, &error, locale));
+    }
+    Ok(())
 }
 
 impl Config {
@@ -277,7 +291,16 @@ impl Config {
 
 #[cfg(test)]
 mod tests {
-    use super::{Config, DEFAULT_CONFIG_TEMPLATE};
+    use std::{fs, path::PathBuf, process, time::SystemTime};
+
+    use super::{Config, DEFAULT_CONFIG_TEMPLATE, load_or_create};
+
+    fn temporary_directory(tag: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_or(0, |duration| duration.as_nanos());
+        std::env::temp_dir().join(format!("tpsbar-config-{tag}-{}-{nanos}", process::id()))
+    }
 
     #[test]
     fn bundled_template_matches_defaults() {
@@ -290,5 +313,35 @@ mod tests {
         let mut config = Config::default();
         config.thresholds.mspt.yellow = config.thresholds.mspt.green;
         assert!(config.validate().is_err());
+    }
+
+    #[test]
+    fn validation_warning_uses_parsed_fallback_locale() -> Result<(), String> {
+        let directory = temporary_directory("locale");
+        fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
+        fs::write(
+            directory.join("config.toml"),
+            "schema_version = 1\nrefresh_interval_ticks = 1\nfallback_locale = \"en_us\"\n",
+        )
+        .map_err(|error| error.to_string())?;
+        let loaded = load_or_create(&directory)?;
+        let warning = loaded.warning.ok_or("expected validation warning")?;
+        assert!(warning.contains("Invalid configuration"));
+        assert!(warning.contains("refresh_interval_ticks must be between 5 and 1200"));
+        let _ = fs::remove_dir_all(directory);
+        Ok(())
+    }
+
+    #[test]
+    fn parse_error_warning_uses_default_locale() -> Result<(), String> {
+        let directory = temporary_directory("parse");
+        fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
+        fs::write(directory.join("config.toml"), "not valid = [toml")
+            .map_err(|error| error.to_string())?;
+        let loaded = load_or_create(&directory)?;
+        let warning = loaded.warning.ok_or("expected parse warning")?;
+        assert!(warning.contains("配置文件"));
+        let _ = fs::remove_dir_all(directory);
+        Ok(())
     }
 }
