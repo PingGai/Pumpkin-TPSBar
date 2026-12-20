@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "generator": "cargo-about 0.8.x",
-  "target": "wasm32-wasip2",
+  "target": "wasm32-wasip3",
   "projectLicense": "Apache-2.0",
   "acceptedLicenses": [
     "Apache-2.0",
@@ -23,7 +23,7 @@
   },
   "manualSources": [
     {
-      "name": "Pumpkin Plugin WIT 0.1 (Pumpkin 0.2.1+26.3-26.51)",
+      "name": "Pumpkin Plugin WIT 0.2 (Pumpkin 0.3.0+26.4-26.70)",
       "licenseExpression": "MIT OR Apache-2.0",
       "selectedLicense": "Apache-2.0",
       "reason": "WIT binding input is not represented as a Cargo package"

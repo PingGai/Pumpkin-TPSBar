@@ -2,11 +2,11 @@
 
 此文件由 cargo-about 根据 Cargo.lock 生成，请勿手动编辑。
 
-生成目标：`wasm32-wasip2`
+生成目标：`wasm32-wasip3`
 
 ## 构建时 WIT
 
-- `Pumpkin Plugin WIT 0.1 (Pumpkin 0.2.1+26.3-26.51)`：`MIT OR Apache-2.0`，本项目选择 Apache-2.0；正文归档为 `LICENSES/Pumpkin-plugin-WIT-Apache-2.0.txt`。
+- `Pumpkin Plugin WIT 0.2 (Pumpkin 0.3.0+26.4-26.70)`：`MIT OR Apache-2.0`，本项目选择 Apache-2.0；正文归档为 `LICENSES/Pumpkin-plugin-WIT-Apache-2.0.txt`。
 
 WIT 由 `pumpkin-plugin-api` 的绑定宏在构建时读取，不会作为独立 Cargo 包出现在依赖图中，因此由生成脚本单独归档。
 
@@ -248,18 +248,18 @@ WIT 由 `pumpkin-plugin-api` 的绑定宏在构建时读取，不会作为独立
 - `leb128fmt 0.1.0` — https://github.com/bluk/leb128fmt
 - `log 0.4.33` — https://github.com/rust-lang/log
 - `once_cell 1.21.4` — https://github.com/matklad/once_cell
-- `postcard 1.1.3` — https://github.com/jamesmunns/postcard
+- `postcard 1.2.0` — https://github.com/jamesmunns/postcard
 - `rustc_version 0.4.1` — https://github.com/djc/rustc-version-rs
 - `stable_deref_trait 1.2.1` — https://github.com/storyyeller/stable_deref_trait
-- `wasm-encoder 0.262.0` — https://github.com/bytecodealliance/wasm-tools/tree/main/crates/wasm-encoder
-- `wasm-metadata 0.262.0` — https://github.com/bytecodealliance/wasm-tools/tree/main/crates/wasm-metadata
-- `wasmparser 0.262.0` — https://github.com/bytecodealliance/wasm-tools/tree/main/crates/wasmparser
-- `wit-bindgen-core 0.63.0` — https://github.com/bytecodealliance/wit-bindgen
-- `wit-bindgen-rust-macro 0.63.0` — https://github.com/bytecodealliance/wit-bindgen
-- `wit-bindgen-rust 0.63.0` — https://github.com/bytecodealliance/wit-bindgen
-- `wit-bindgen 0.63.0` — https://github.com/bytecodealliance/wit-bindgen
-- `wit-component 0.262.0` — https://github.com/bytecodealliance/wasm-tools/tree/main/crates/wit-component
-- `wit-parser 0.262.0` — https://github.com/bytecodealliance/wasm-tools/tree/main/crates/wit-parser
+- `wasm-encoder 0.264.0` — https://github.com/bytecodealliance/wasm-tools/tree/main/crates/wasm-encoder
+- `wasm-metadata 0.264.0` — https://github.com/bytecodealliance/wasm-tools/tree/main/crates/wasm-metadata
+- `wasmparser 0.264.0` — https://github.com/bytecodealliance/wasm-tools/tree/main/crates/wasmparser
+- `wit-bindgen-core 0.64.1` — https://github.com/bytecodealliance/wit-bindgen
+- `wit-bindgen-rust-macro 0.64.1` — https://github.com/bytecodealliance/wit-bindgen
+- `wit-bindgen-rust 0.64.1` — https://github.com/bytecodealliance/wit-bindgen
+- `wit-bindgen 0.64.1` — https://github.com/bytecodealliance/wit-bindgen
+- `wit-component 0.264.0` — https://github.com/bytecodealliance/wasm-tools/tree/main/crates/wit-component
+- `wit-parser 0.264.0` — https://github.com/bytecodealliance/wasm-tools/tree/main/crates/wit-parser
 
 ```text
                               Apache License
@@ -469,7 +469,7 @@ limitations under the License.
 ### Apache License 2.0（Apache-2.0）
 
 使用此许可证的依赖：
-- `pumpkin-plugin-api 0.2.1+26.3-26.51`
+- `pumpkin-plugin-api 0.3.0+26.4-26.70`
 - `anyhow 1.0.104` — https://github.com/dtolnay/anyhow
 - `itoa 1.0.18` — https://github.com/dtolnay/itoa
 - `pin-project-lite 0.2.17` — https://github.com/taiki-e/pin-project-lite

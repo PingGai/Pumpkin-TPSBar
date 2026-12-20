@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [switch]$Release,
     [string]$OutputDirectory
@@ -64,7 +64,7 @@ $previousBuildVersion = $env:TPSBAR_BUILD_VERSION
 $env:TPSBAR_BUILD_VERSION = if ($Release) { "$releaseLine.0+$pumpkinSemver" } else { $artifactVersion }
 Push-Location -LiteralPath $projectRoot
 try {
-    & rustup run $toolchain cargo build --locked --release --target wasm32-wasip2
+    & rustup run $toolchain cargo build --locked --release --target wasm32-wasip3
     if ($LASTEXITCODE -ne 0) {
         throw "Cargo 构建失败，退出代码：$LASTEXITCODE"
     }
@@ -73,7 +73,7 @@ try {
     $env:TPSBAR_BUILD_VERSION = $previousBuildVersion
 }
 
-$sourceArtifact = Join-Path $projectRoot 'target/wasm32-wasip2/release/tpsbar.wasm'
+$sourceArtifact = Join-Path $projectRoot 'target/wasm32-wasip3/release/tpsbar.wasm'
 if (-not (Test-Path -LiteralPath $sourceArtifact -PathType Leaf)) {
     throw "未找到构建产物：$sourceArtifact"
 }

@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param()
 
 $ErrorActionPreference = 'Stop'
@@ -52,13 +52,13 @@ $witLicenseText = ($witLicenseLines -join $lineFeed).TrimEnd() + $lineFeed
 if (Test-Path -LiteralPath $licensesDirectory) {
     Remove-Item -LiteralPath $licensesDirectory -Recurse -Force
 }
-New-Item -ItemType Directory -Path $licensesDirectory | Out-Null
+[IO.Directory]::CreateDirectory($licensesDirectory) | Out-Null
 
 Push-Location -LiteralPath $projectRoot
 try {
-    & rustup run $toolchain cargo about generate --locked --target wasm32-wasip2 --config $aboutConfig --output-file $summaryOutput $summaryTemplate
+    & rustup run $toolchain cargo about generate --locked --target wasm32-wasip3 --config $aboutConfig --output-file $summaryOutput $summaryTemplate
     if ($LASTEXITCODE -ne 0) { throw "cargo-about 汇总生成失败，退出代码：$LASTEXITCODE" }
-    & rustup run $toolchain cargo about generate --locked --target wasm32-wasip2 --config $aboutConfig --output-file $temporaryOutput $licensesTemplate
+    & rustup run $toolchain cargo about generate --locked --target wasm32-wasip3 --config $aboutConfig --output-file $temporaryOutput $licensesTemplate
     if ($LASTEXITCODE -ne 0) { throw "cargo-about 许可证正文生成失败，退出代码：$LASTEXITCODE" }
 
     $currentLicenseId = $null
