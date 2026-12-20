@@ -6,7 +6,10 @@ use pumpkin_plugin_api::{
 use crate::{
     config::{BarMetric, Config},
     i18n::Localizer,
-    metrics::{Severity, bar_progress, displayed_tps, mspt_severity, ping_severity, tps_severity},
+    metrics::{
+        Severity, bar_progress, displayed_mspt, displayed_tps, mspt_severity, ping_severity,
+        tps_severity,
+    },
 };
 
 pub struct DisplaySnapshot {
@@ -23,10 +26,11 @@ pub struct DisplaySnapshot {
 impl DisplaySnapshot {
     pub fn new(raw_tps: f64, mspt: f64, ping: u32, config: &Config, metric: BarMetric) -> Self {
         let tps = displayed_tps(raw_tps, config.target_tps);
+        let displayed_mspt = displayed_mspt(mspt);
         let bar_severity = mspt_severity(mspt, config.thresholds.mspt);
         Self {
             tps,
-            mspt,
+            mspt: displayed_mspt,
             ping,
             progress: bar_progress(metric, tps, mspt, ping, config),
             bar_severity,

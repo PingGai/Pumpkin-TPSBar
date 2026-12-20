@@ -18,6 +18,13 @@ pub fn displayed_tps(raw_tps: f64, target_tps: f64) -> f64 {
     raw_tps.clamp(0.0, target_tps)
 }
 
+pub fn displayed_mspt(raw_mspt: f64) -> f64 {
+    if !raw_mspt.is_finite() || raw_mspt <= 0.0 {
+        return 0.0;
+    }
+    raw_mspt
+}
+
 pub fn bar_progress(metric: BarMetric, tps: f64, mspt: f64, ping: u32, config: &Config) -> f32 {
     let (value, full) = match metric {
         BarMetric::Mspt => (mspt, config.bar.mspt_full),
@@ -79,7 +86,8 @@ pub fn ping_severity(ping: u32, thresholds: PingThresholds) -> Severity {
 #[cfg(test)]
 mod tests {
     use super::{
-        Severity, bar_progress, displayed_tps, mspt_severity, ping_severity, tps_severity,
+        Severity, bar_progress, displayed_mspt, displayed_tps, mspt_severity, ping_severity,
+        tps_severity,
     };
     use crate::config::{BarMetric, Config, MsptThresholds, PingThresholds, TpsThresholds};
 
@@ -89,6 +97,16 @@ mod tests {
         assert!((displayed_tps(12.5, 20.0) - 12.5).abs() < f64::EPSILON);
         assert!((displayed_tps(f64::INFINITY, 20.0) - 20.0).abs() < f64::EPSILON);
         assert!(displayed_tps(f64::NAN, 20.0).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn mspt_is_sanitized_for_display() {
+        assert!((displayed_mspt(12.34) - 12.34).abs() < f64::EPSILON);
+        let zero = displayed_mspt(-0.0);
+        assert!(zero.abs() < f64::EPSILON && !zero.is_sign_negative());
+        assert!(displayed_mspt(-5.0).abs() < f64::EPSILON);
+        assert!(displayed_mspt(f64::NAN).abs() < f64::EPSILON);
+        assert!(displayed_mspt(f64::INFINITY).abs() < f64::EPSILON);
     }
 
     #[test]
