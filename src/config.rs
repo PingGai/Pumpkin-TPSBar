@@ -1,15 +1,18 @@
 use std::{
-    fs::{self, OpenOptions},
-    io::{ErrorKind, Write},
+    fs::{self, File, OpenOptions},
+    io::{ErrorKind, Read, Write},
     path::{Path, PathBuf},
 };
 
-use crate::i18n::diagnostic;
+use crate::i18n::{diagnostic, is_supported_locale};
 use serde::Deserialize;
 
 pub const DEFAULT_CONFIG_TEMPLATE: &str = include_str!("../assets/config.default.toml");
 const CONFIG_FILE_NAME: &str = "config.toml";
 const CONFIG_SCHEMA_VERSION: u32 = 1;
+const DEFAULT_FALLBACK_LOCALE: &str = "zh_cn";
+pub(crate) const MAX_FILE_BYTES: usize = 1024 * 1024;
+const MAX_FILE_BYTES_U64: u64 = 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -57,7 +60,7 @@ impl Default for Config {
             refresh_interval_ticks: 20,
             target_tps: 20.0,
             bar: BarConfig::default(),
-            fallback_locale: "zh_cn".to_string(),
+            fallback_locale: DEFAULT_FALLBACK_LOCALE.to_string(),
             permission: PermissionConfig::default(),
             thresholds: ThresholdConfig::default(),
         }
@@ -156,13 +159,14 @@ pub struct ConfigLoadResult {
 }
 
 pub fn load_or_create(data_folder: &Path) -> Result<ConfigLoadResult, String> {
-    let fallback = Config::default().fallback_locale;
+    let fallback = DEFAULT_FALLBACK_LOCALE;
     fs::create_dir_all(data_folder)
-        .map_err(|error| config_io_error(data_folder, &error, &fallback))?;
+        .map_err(|error| config_io_error(data_folder, &error, fallback))?;
     let path = data_folder.join(CONFIG_FILE_NAME);
-    create_default_file_if_missing(&path, &fallback)?;
-    let raw =
-        fs::read_to_string(&path).map_err(|error| config_io_error(&path, &error, &fallback))?;
+    create_default_file_if_missing(&path, fallback)?;
+    let raw = read_bounded_string(&path, fallback)?.ok_or_else(|| {
+        config_io_error(&path, &std::io::Error::from(ErrorKind::NotFound), fallback)
+    })?;
     match toml::from_str::<Config>(&raw) {
         Ok(config) => match config.validate() {
             Ok(()) => Ok(ConfigLoadResult {
@@ -170,20 +174,26 @@ pub fn load_or_create(data_folder: &Path) -> Result<ConfigLoadResult, String> {
                 warning: None,
                 path,
             }),
-            Err(error) => Ok(ConfigLoadResult {
-                warning: Some(diagnostic(
-                    &config.fallback_locale,
-                    "config.fallback",
-                    &[("path", &path.display().to_string()), ("error", &error)],
-                )),
-                config: Config::default(),
-                path,
-            }),
+            Err(error) => {
+                let mut fallback_config = Config::default();
+                if is_supported_locale(&config.fallback_locale) {
+                    fallback_config.fallback_locale = config.fallback_locale;
+                }
+                Ok(ConfigLoadResult {
+                    warning: Some(diagnostic(
+                        &fallback_config.fallback_locale,
+                        "config.fallback",
+                        &[("path", &path.display().to_string()), ("error", &error)],
+                    )),
+                    config: fallback_config,
+                    path,
+                })
+            }
         },
         Err(error) => Ok(ConfigLoadResult {
             config: Config::default(),
             warning: Some(diagnostic(
-                &fallback,
+                fallback,
                 "config.fallback",
                 &[
                     ("path", &path.display().to_string()),
@@ -193,6 +203,51 @@ pub fn load_or_create(data_folder: &Path) -> Result<ConfigLoadResult, String> {
             path,
         }),
     }
+}
+
+pub(crate) fn read_bounded_bytes(path: &Path, locale: &str) -> Result<Option<Vec<u8>>, String> {
+    let file = match File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(config_io_error(path, &error, locale)),
+    };
+    if let Ok(metadata) = file.metadata()
+        && metadata.len() > MAX_FILE_BYTES_U64
+    {
+        return Err(file_too_large_error(path, locale));
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_FILE_BYTES_U64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| config_io_error(path, &error, locale))?;
+    if bytes.len() > MAX_FILE_BYTES {
+        return Err(file_too_large_error(path, locale));
+    }
+    Ok(Some(bytes))
+}
+
+pub(crate) fn read_bounded_string(path: &Path, locale: &str) -> Result<Option<String>, String> {
+    let Some(bytes) = read_bounded_bytes(path, locale)? else {
+        return Ok(None);
+    };
+    String::from_utf8(bytes).map(Some).map_err(|error| {
+        config_io_error(
+            path,
+            &std::io::Error::new(ErrorKind::InvalidData, error),
+            locale,
+        )
+    })
+}
+
+fn file_too_large_error(path: &Path, locale: &str) -> String {
+    diagnostic(
+        locale,
+        "io.too_large",
+        &[
+            ("path", &path.display().to_string()),
+            ("limit", &MAX_FILE_BYTES.to_string()),
+        ],
+    )
 }
 
 fn config_io_error(path: &Path, error: &std::io::Error, locale: &str) -> String {
@@ -226,16 +281,24 @@ fn create_default_file_if_missing(path: &Path, locale: &str) -> Result<(), Strin
 
 impl Config {
     fn validate(&self) -> Result<(), String> {
-        let error = |key| diagnostic(&self.fallback_locale, key, &[]);
+        let error_locale = if is_supported_locale(&self.fallback_locale) {
+            self.fallback_locale.as_str()
+        } else {
+            DEFAULT_FALLBACK_LOCALE
+        };
+        let error = |key| diagnostic(error_locale, key, &[]);
         if self.schema_version != CONFIG_SCHEMA_VERSION {
             return Err(diagnostic(
-                &self.fallback_locale,
+                error_locale,
                 "config.schema",
                 &[
                     ("actual", &self.schema_version.to_string()),
                     ("expected", &CONFIG_SCHEMA_VERSION.to_string()),
                 ],
             ));
+        }
+        if !is_supported_locale(&self.fallback_locale) {
+            return Err(error("config.locale"));
         }
         if !(5..=1_200).contains(&self.refresh_interval_ticks) {
             return Err(error("config.refresh"));
@@ -249,7 +312,7 @@ impl Config {
         ] {
             if !value.is_finite() || value <= 0.0 {
                 return Err(diagnostic(
-                    &self.fallback_locale,
+                    error_locale,
                     "config.positive",
                     &[("name", name)],
                 ));
@@ -279,11 +342,14 @@ impl Config {
                 || !(values[0] < values[1] && values[1] < values[2])
             {
                 return Err(diagnostic(
-                    &self.fallback_locale,
+                    error_locale,
                     "config.thresholds",
                     &[("name", name)],
                 ));
             }
+        }
+        if tps.yellow > self.target_tps {
+            return Err(error("config.tps_thresholds"));
         }
         Ok(())
     }
@@ -293,7 +359,7 @@ impl Config {
 mod tests {
     use std::{fs, path::PathBuf, process, time::SystemTime};
 
-    use super::{Config, DEFAULT_CONFIG_TEMPLATE, load_or_create};
+    use super::{Config, DEFAULT_CONFIG_TEMPLATE, MAX_FILE_BYTES, load_or_create};
 
     fn temporary_directory(tag: &str) -> PathBuf {
         let nanos = SystemTime::now()
@@ -316,7 +382,38 @@ mod tests {
     }
 
     #[test]
-    fn validation_warning_uses_parsed_fallback_locale() -> Result<(), String> {
+    fn tps_yellow_threshold_exceeding_target_tps_is_rejected() {
+        let mut config = Config {
+            target_tps: 10.0,
+            ..Config::default()
+        };
+        assert!(config.validate().is_err());
+
+        config.thresholds.tps.red = 5.0;
+        config.thresholds.tps.gold = 8.0;
+        config.thresholds.tps.yellow = 10.0;
+        assert!(config.validate().is_ok());
+    }
+
+    #[test]
+    fn unsupported_fallback_locale_is_rejected_and_resets_to_default() -> Result<(), String> {
+        let directory = temporary_directory("bad-locale");
+        fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
+        fs::write(
+            directory.join("config.toml"),
+            "schema_version = 1\nfallback_locale = \"fr_fr\"\n",
+        )
+        .map_err(|error| error.to_string())?;
+        let loaded = load_or_create(&directory)?;
+        let warning = loaded.warning.ok_or("expected validation warning")?;
+        assert!(warning.contains("fallback_locale"));
+        assert_eq!(loaded.config.fallback_locale, "zh_cn");
+        let _ = fs::remove_dir_all(directory);
+        Ok(())
+    }
+
+    #[test]
+    fn validation_warning_uses_and_retains_parsed_fallback_locale() -> Result<(), String> {
         let directory = temporary_directory("locale");
         fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
         fs::write(
@@ -328,6 +425,7 @@ mod tests {
         let warning = loaded.warning.ok_or("expected validation warning")?;
         assert!(warning.contains("Invalid configuration"));
         assert!(warning.contains("refresh_interval_ticks must be between 5 and 1200"));
+        assert_eq!(loaded.config.fallback_locale, "en_us");
         let _ = fs::remove_dir_all(directory);
         Ok(())
     }
@@ -341,6 +439,23 @@ mod tests {
         let loaded = load_or_create(&directory)?;
         let warning = loaded.warning.ok_or("expected parse warning")?;
         assert!(warning.contains("配置文件"));
+        let _ = fs::remove_dir_all(directory);
+        Ok(())
+    }
+
+    #[test]
+    fn oversized_config_file_is_rejected() -> Result<(), String> {
+        let directory = temporary_directory("oversized");
+        fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
+        fs::write(
+            directory.join("config.toml"),
+            vec![b'#'; MAX_FILE_BYTES + 1],
+        )
+        .map_err(|error| error.to_string())?;
+        let Err(error) = load_or_create(&directory) else {
+            return Err("expected oversized config error".to_string());
+        };
+        assert!(error.contains(&MAX_FILE_BYTES.to_string()));
         let _ = fs::remove_dir_all(directory);
         Ok(())
     }

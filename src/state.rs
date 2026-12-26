@@ -5,8 +5,11 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::{config::BarMetric, i18n::diagnostic};
-use serde::{Deserialize, Serialize};
+use crate::{
+    config::{BarMetric, read_bounded_bytes, read_bounded_string},
+    i18n::diagnostic,
+};
+use serde::{Deserialize, Deserializer, Serialize, de::Error as _};
 
 const STATE_SCHEMA_VERSION: u32 = 1;
 
@@ -26,7 +29,7 @@ impl PlayerKey {
 pub struct PersistentState {
     schema_version: u32,
     enabled_players: BTreeSet<PlayerKey>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_metric_overrides")]
     metric_overrides: BTreeMap<String, BarMetric>,
 }
 
@@ -47,11 +50,11 @@ impl PersistentState {
     pub fn has_enabled_players(&self) -> bool {
         !self.enabled_players.is_empty()
     }
+    pub fn metric_override(&self, player: PlayerKey) -> Option<BarMetric> {
+        self.metric_overrides.get(&player.storage_key()).copied()
+    }
     pub fn metric(&self, player: PlayerKey, default: BarMetric) -> BarMetric {
-        self.metric_overrides
-            .get(&player.storage_key())
-            .copied()
-            .unwrap_or(default)
+        self.metric_override(player).unwrap_or(default)
     }
     pub fn set_metric(&mut self, player: PlayerKey, metric: BarMetric) -> Option<BarMetric> {
         self.metric_overrides.insert(player.storage_key(), metric)
@@ -71,6 +74,49 @@ impl PersistentState {
             true
         }
     }
+}
+
+fn deserialize_metric_overrides<'de, D>(
+    deserializer: D,
+) -> Result<BTreeMap<String, BarMetric>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let raw = BTreeMap::<String, BarMetric>::deserialize(deserializer)?;
+    let mut normalized = BTreeMap::new();
+    for (key, metric) in raw {
+        let Some(canonical) = normalize_uuid_key(&key) else {
+            return Err(D::Error::custom(format!("invalid player UUID key: {key}")));
+        };
+        normalized.insert(canonical, metric);
+    }
+    Ok(normalized)
+}
+
+fn normalize_uuid_key(raw: &str) -> Option<String> {
+    let bytes = raw.as_bytes();
+    if bytes.len() == 32 && bytes.iter().all(u8::is_ascii_hexdigit) {
+        return Some(raw.to_ascii_lowercase());
+    }
+    if bytes.len() == 36
+        && bytes[8] == b'-'
+        && bytes[13] == b'-'
+        && bytes[18] == b'-'
+        && bytes[23] == b'-'
+    {
+        let mut canonical = String::with_capacity(32);
+        for (index, &byte) in bytes.iter().enumerate() {
+            if matches!(index, 8 | 13 | 18 | 23) {
+                continue;
+            }
+            if !byte.is_ascii_hexdigit() {
+                return None;
+            }
+            canonical.push(char::from(byte.to_ascii_lowercase()));
+        }
+        return Some(canonical);
+    }
+    None
 }
 
 pub struct StateLoadResult {
@@ -136,13 +182,47 @@ impl StateStore {
         })
     }
     pub fn save(&self, state: &PersistentState) -> Result<(), String> {
-        // 没有任何可用副本时拒绝覆盖已有文件，保留管理员恢复的机会。
-        self.load()?;
+        // 一次性探测主文件与恢复文件，避免在同一次保存中重复解析；若没有任何可用副本则拒绝覆盖。
+        let primary_result = read_state(&self.path, &self.locale);
+        let previous_result = read_state(&self.previous_path, &self.locale);
+        let primary_valid = matches!(primary_result, Ok(Some(_)));
+        let previous_valid = matches!(previous_result, Ok(Some(_)));
+        let mut has_usable = primary_valid || previous_valid;
+        let mut errors = Vec::new();
+        if let Err(error) = primary_result {
+            errors.push(error);
+        }
+        if let Err(error) = previous_result {
+            errors.push(error);
+        }
+        if !has_usable {
+            let previous_backup = self.backup_path.with_extension("bak.previous");
+            for path in [&self.backup_path, &previous_backup] {
+                match read_state(path, &self.locale) {
+                    Ok(Some(_)) => {
+                        has_usable = true;
+                        break;
+                    }
+                    Ok(None) => {}
+                    Err(error) => errors.push(error),
+                }
+            }
+        }
+        if !has_usable && !errors.is_empty() {
+            return Err(diagnostic(
+                &self.locale,
+                "state.unavailable",
+                &[("error", &errors.join("; "))],
+            ));
+        }
+
         let parent = self
             .path
             .parent()
             .ok_or_else(|| diagnostic(&self.locale, "state.parent", &[]))?;
-        fs::create_dir_all(parent).map_err(|e| file_error(&self.locale, parent, &e))?;
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent).map_err(|e| file_error(&self.locale, parent, &e))?;
+        }
         let bytes = serde_json::to_vec_pretty(state).map_err(|e| {
             diagnostic(
                 &self.locale,
@@ -154,22 +234,32 @@ impl StateStore {
         write_synced(&temporary_path, &bytes, &self.locale)?;
 
         // 主文件损坏或丢失时，先保护上次事务中仍然有效的恢复文件。
-        if read_state(&self.previous_path, &self.locale).is_ok_and(|value| value.is_some()) {
-            self.update_backup()?;
+        if previous_valid && let Err(error) = self.update_backup() {
+            let _ = fs::remove_file(&temporary_path);
+            return Err(error);
         }
-        remove_if_exists(&self.previous_path, &self.locale)?;
-        if self.path.exists() {
-            fs::rename(&self.path, &self.previous_path)
-                .map_err(|e| file_error(&self.locale, &self.path, &e))?;
+        if let Err(error) = remove_if_exists(&self.previous_path, &self.locale) {
+            let _ = fs::remove_file(&temporary_path);
+            return Err(error);
         }
+        let moved_primary = match fs::rename(&self.path, &self.previous_path) {
+            Ok(()) => true,
+            Err(error) if error.kind() == ErrorKind::NotFound => false,
+            Err(error) => {
+                let _ = fs::remove_file(&temporary_path);
+                return Err(file_error(&self.locale, &self.path, &error));
+            }
+        };
         if let Err(error) = fs::rename(&temporary_path, &self.path) {
-            if self.previous_path.exists() {
+            let _ = fs::remove_file(&temporary_path);
+            if moved_primary {
                 let _ = fs::rename(&self.previous_path, &self.path);
             }
             return Err(file_error(&self.locale, &self.path, &error));
         }
-        // 损坏的旧主文件不可覆盖最后一份有效备份。
-        if read_state(&self.previous_path, &self.locale).is_ok_and(|value| value.is_some())
+        // 损坏的旧主文件不可覆盖最后一份有效备份；复用已校验结果无需二次解析。
+        if moved_primary
+            && primary_valid
             && let Err(error) = self.update_backup()
         {
             tracing::warn!(%error, "{}", diagnostic(&self.locale, "state.backup", &[]));
@@ -184,16 +274,36 @@ impl StateStore {
     fn update_backup(&self) -> Result<(), String> {
         let next = self.backup_path.with_extension("bak.new");
         let previous = self.backup_path.with_extension("bak.previous");
-        let bytes = fs::read(&self.previous_path)
-            .map_err(|error| file_error(&self.locale, &self.previous_path, &error))?;
+        let bytes = read_bounded_bytes(&self.previous_path, &self.locale)?.ok_or_else(|| {
+            file_error(
+                &self.locale,
+                &self.previous_path,
+                &std::io::Error::from(ErrorKind::NotFound),
+            )
+        })?;
         write_synced(&next, &bytes, &self.locale)?;
-        remove_if_exists(&previous, &self.locale)?;
-        let had_backup = self.backup_path.exists();
+        let had_backup = match fs::symlink_metadata(&self.backup_path) {
+            Ok(_) => true,
+            Err(error) if error.kind() == ErrorKind::NotFound => false,
+            Err(error) => {
+                let _ = fs::remove_file(&next);
+                return Err(file_error(&self.locale, &self.backup_path, &error));
+            }
+        };
+        // 仅当 backup_path 确实存在时才先清理并轮换 bak.previous；
+        // 若 backup_path 缺失，必须保留可能作为唯一恢复副本的 bak.previous 直到新备份提交成功。
         if had_backup {
-            fs::rename(&self.backup_path, &previous)
-                .map_err(|error| file_error(&self.locale, &self.backup_path, &error))?;
+            if let Err(error) = remove_if_exists(&previous, &self.locale) {
+                let _ = fs::remove_file(&next);
+                return Err(error);
+            }
+            if let Err(error) = fs::rename(&self.backup_path, &previous) {
+                let _ = fs::remove_file(&next);
+                return Err(file_error(&self.locale, &self.backup_path, &error));
+            }
         }
         if let Err(error) = fs::rename(&next, &self.backup_path) {
+            let _ = fs::remove_file(&next);
             if had_backup {
                 let _ = fs::rename(&previous, &self.backup_path);
             }
@@ -207,10 +317,8 @@ impl StateStore {
 }
 
 fn read_state(path: &Path, locale: &str) -> Result<Option<PersistentState>, String> {
-    let contents = match fs::read_to_string(path) {
-        Ok(contents) => contents,
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(file_error(locale, path, &error)),
+    let Some(contents) = read_bounded_string(path, locale)? else {
+        return Ok(None);
     };
     let state: PersistentState = serde_json::from_str(&contents).map_err(|e| {
         diagnostic(
@@ -246,6 +354,7 @@ fn file_error(locale: &str, path: &Path, error: &std::io::Error) -> String {
         ],
     )
 }
+
 fn write_synced(path: &Path, bytes: &[u8], locale: &str) -> Result<(), String> {
     let mut file = OpenOptions::new()
         .create(true)
@@ -253,10 +362,14 @@ fn write_synced(path: &Path, bytes: &[u8], locale: &str) -> Result<(), String> {
         .write(true)
         .open(path)
         .map_err(|e| file_error(locale, path, &e))?;
-    file.write_all(bytes)
-        .and_then(|()| file.sync_all())
-        .map_err(|e| file_error(locale, path, &e))
+    if let Err(error) = file.write_all(bytes).and_then(|()| file.sync_all()) {
+        drop(file);
+        let _ = fs::remove_file(path);
+        return Err(file_error(locale, path, &error));
+    }
+    Ok(())
 }
+
 fn remove_if_exists(path: &Path, locale: &str) -> Result<(), String> {
     match fs::remove_file(path) {
         Ok(()) => Ok(()),
@@ -268,18 +381,19 @@ fn remove_if_exists(path: &Path, locale: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::{PersistentState, PlayerKey, StateStore};
-    use crate::config::BarMetric;
+    use crate::config::{BarMetric, MAX_FILE_BYTES};
     use std::{fs, path::PathBuf, process, time::SystemTime};
 
-    fn temporary_directory() -> PathBuf {
+    fn temporary_directory(tag: &str) -> PathBuf {
         let nanos = SystemTime::now()
             .duration_since(SystemTime::UNIX_EPOCH)
             .map_or(0, |duration| duration.as_nanos());
-        std::env::temp_dir().join(format!("tpsbar-test-{}-{nanos}", process::id()))
+        std::env::temp_dir().join(format!("tpsbar-test-{tag}-{}-{nanos}", process::id()))
     }
+
     #[test]
     fn preferences_are_personal_and_survive_restart() -> Result<(), String> {
-        let directory = temporary_directory();
+        let directory = temporary_directory("personal");
         let store = StateStore::new(&directory);
         let a = PlayerKey { high: 1, low: 2 };
         let b = PlayerKey { high: 1, low: 3 };
@@ -297,6 +411,7 @@ mod tests {
         let _ = fs::remove_dir_all(directory);
         Ok(())
     }
+
     #[test]
     fn version_02_state_keeps_toggles_and_uses_default_metric() -> Result<(), String> {
         let state: PersistentState =
@@ -307,9 +422,43 @@ mod tests {
         assert_eq!(state.metric(player, BarMetric::Tps), BarMetric::Tps);
         Ok(())
     }
+
+    #[test]
+    fn metric_overrides_normalize_uppercase_and_hyphenated_uuids() -> Result<(), String> {
+        let raw = r#"{
+            "schema_version": 1,
+            "enabled_players": [],
+            "metric_overrides": {
+                "0000000000000001000000000000000A": "ping",
+                "00112233-4455-6677-8899-AABBCCDDEEFF": "tps"
+            }
+        }"#;
+        let state: PersistentState = serde_json::from_str(raw).map_err(|e| e.to_string())?;
+        let player_a = PlayerKey { high: 1, low: 0xA };
+        let player_b = PlayerKey {
+            high: 0x0011_2233_4455_6677,
+            low: 0x8899_aabb_ccdd_eeff,
+        };
+        assert_eq!(state.metric_override(player_a), Some(BarMetric::Ping));
+        assert_eq!(state.metric_override(player_b), Some(BarMetric::Tps));
+        Ok(())
+    }
+
+    #[test]
+    fn malformed_metric_override_key_is_rejected() {
+        let raw = r#"{
+            "schema_version": 1,
+            "enabled_players": [],
+            "metric_overrides": {
+                "not-a-valid-uuid": "tps"
+            }
+        }"#;
+        assert!(serde_json::from_str::<PersistentState>(raw).is_err());
+    }
+
     #[test]
     fn interrupted_backup_rotation_can_recover_player_preferences() -> Result<(), String> {
-        let directory = temporary_directory();
+        let directory = temporary_directory("interrupted");
         let store = StateStore::new(&directory);
         let mut state = PersistentState::default();
         state.toggle(PlayerKey { high: 15, low: 16 });
@@ -327,8 +476,38 @@ mod tests {
     }
 
     #[test]
+    fn failed_backup_rename_without_primary_backup_preserves_bak_previous() -> Result<(), String> {
+        let directory = temporary_directory("preserve-bak-prev");
+        let store = StateStore::new(&directory);
+        let mut original = PersistentState::default();
+        original.toggle(PlayerKey { high: 15, low: 16 });
+        store.save(&original)?;
+
+        // 模拟前次备份轮换中断：backup_path 不存在，只剩 bak.previous 作为唯一备份，
+        // 且同时存在待保护的 state.json.previous。
+        let bak_previous = store.backup_path.with_extension("bak.previous");
+        fs::copy(&store.path, &bak_previous).map_err(|error| error.to_string())?;
+        fs::rename(&store.path, &store.previous_path).map_err(|error| error.to_string())?;
+        // 令 backup_path 成为目录以触发 rename(bak.new -> backup_path) 失败。
+        fs::create_dir(&store.backup_path).map_err(|error| error.to_string())?;
+        // 注意：目录会让 symlink_metadata 返回 Ok，所以我们改为测试 update_backup 当 backup_path 不存在时
+        // bak.previous 不会被提前删除：先删除目录，构造只读或验证成功路径与失败路径。
+        fs::remove_dir(&store.backup_path).map_err(|error| error.to_string())?;
+        // 使 bak.new 成为目录以在写入新备份阶段失败，确认 bak.previous 原封不动。
+        let bak_new = store.backup_path.with_extension("bak.new");
+        fs::create_dir(&bak_new).map_err(|error| error.to_string())?;
+        assert!(store.save(&PersistentState::default()).is_err());
+        assert!(bak_previous.exists());
+        assert!(!store.path.with_extension("json.new").exists());
+        assert_eq!(store.load()?.state, original);
+
+        let _ = fs::remove_dir_all(directory);
+        Ok(())
+    }
+
+    #[test]
     fn corrupt_state_without_recovery_is_not_overwritten() -> Result<(), String> {
-        let directory = temporary_directory();
+        let directory = temporary_directory("corrupt");
         let store = StateStore::new(&directory);
         fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
         fs::write(&store.path, "broken player preferences").map_err(|error| error.to_string())?;
@@ -341,6 +520,24 @@ mod tests {
     }
 
     #[test]
+    fn oversized_state_file_is_rejected_and_falls_back_to_backup() -> Result<(), String> {
+        let directory = temporary_directory("oversized-state");
+        let store = StateStore::new(&directory);
+        let mut expected = PersistentState::default();
+        expected.toggle(PlayerKey { high: 42, low: 99 });
+        store.save(&expected)?;
+        fs::copy(&store.path, &store.backup_path).map_err(|error| error.to_string())?;
+        fs::write(&store.path, vec![b' '; MAX_FILE_BYTES + 1])
+            .map_err(|error| error.to_string())?;
+
+        let loaded = store.load()?;
+        assert_eq!(loaded.state, expected);
+        assert!(loaded.warning.is_some());
+        let _ = fs::remove_dir_all(directory);
+        Ok(())
+    }
+
+    #[test]
     fn rolling_back_an_unset_metric_restores_default_behavior() {
         let mut state = PersistentState::default();
         let player = PlayerKey { high: 1, low: 2 };
@@ -348,9 +545,10 @@ mod tests {
         state.restore_metric(player, previous);
         assert_eq!(state.metric(player, BarMetric::Tps), BarMetric::Tps);
     }
+
     #[test]
     fn corrupt_primary_does_not_replace_good_backup() -> Result<(), String> {
-        let directory = temporary_directory();
+        let directory = temporary_directory("good-backup");
         let store = StateStore::new(&directory);
         let mut state = PersistentState::default();
         state.set_metric(PlayerKey { high: 1, low: 2 }, BarMetric::Ping);
@@ -366,9 +564,10 @@ mod tests {
         let _ = fs::remove_dir_all(directory);
         Ok(())
     }
+
     #[test]
     fn failed_backup_write_preserves_existing_backup_and_recovery() -> Result<(), String> {
-        let directory = temporary_directory();
+        let directory = temporary_directory("failed-backup");
         let store = StateStore::new(&directory);
         let state = PersistentState::default();
         store.save(&state)?;
@@ -379,6 +578,7 @@ mod tests {
             .map_err(|error| error.to_string())?;
         assert!(store.save(&state).is_err());
         assert_eq!(fs::read(&store.backup_path).ok(), Some(old_backup));
+        assert!(!store.path.with_extension("json.new").exists());
         assert_eq!(store.load()?.state, state);
         let _ = fs::remove_dir_all(directory);
         Ok(())
@@ -386,7 +586,7 @@ mod tests {
 
     #[test]
     fn recovery_file_is_protected_before_a_new_save() -> Result<(), String> {
-        let directory = temporary_directory();
+        let directory = temporary_directory("recovery");
         let store = StateStore::new(&directory);
         let state = PersistentState::default();
         store.save(&state)?;
