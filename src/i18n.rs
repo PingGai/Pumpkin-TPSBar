@@ -4,25 +4,20 @@ use serde::Deserialize;
 
 const EN_US: &str = include_str!("../assets/lang/en_us.json");
 const ZH_CN: &str = include_str!("../assets/lang/zh_cn.json");
-static CATALOGS: LazyLock<Result<Localizer, String>> = LazyLock::new(Localizer::parse);
+static CATALOGS: LazyLock<Result<Catalogs, String>> = LazyLock::new(Catalogs::parse);
 
-#[derive(Clone, Default, Deserialize)]
+#[derive(Deserialize)]
 struct Catalog {
     player: BTreeMap<String, String>,
     diagnostic: BTreeMap<String, String>,
 }
 
-#[derive(Clone, Default)]
-pub struct Localizer {
+struct Catalogs {
     en_us: Catalog,
     zh_cn: Catalog,
 }
 
-impl Localizer {
-    pub fn load() -> Result<Self, String> {
-        CATALOGS.as_ref().cloned().map_err(Clone::clone)
-    }
-
+impl Catalogs {
     fn parse() -> Result<Self, String> {
         // 语言目录本身无效时只能返回稳定的诊断标识；正常启动由测试保证目录完整。
         let en_us = serde_json::from_str(EN_US)
@@ -32,92 +27,147 @@ impl Localizer {
         Ok(Self { en_us, zh_cn })
     }
 
+    fn catalog_for(&self, player_locale: &str, fallback_locale: &str) -> &Catalog {
+        match resolve_language_family(player_locale, fallback_locale) {
+            LanguageFamily::Chinese => &self.zh_cn,
+            LanguageFamily::English => &self.en_us,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct Localizer {
+    catalogs: Option<&'static Catalogs>,
+}
+
+impl Localizer {
+    pub fn load() -> Result<Self, String> {
+        let catalogs = CATALOGS.as_ref().map_err(Clone::clone)?;
+        Ok(Self {
+            catalogs: Some(catalogs),
+        })
+    }
+
+    pub fn text<'a>(self, player_locale: &str, fallback_locale: &str, key: &'a str) -> &'a str {
+        let Some(catalogs) = self.catalogs.or_else(|| CATALOGS.as_ref().ok()) else {
+            return key;
+        };
+        let catalog = catalogs.catalog_for(player_locale, fallback_locale);
+        lookup(catalog, key)
+            .or_else(|| lookup(&catalogs.en_us, key))
+            .unwrap_or(key)
+    }
+
     pub fn message(
-        &self,
+        self,
         player_locale: &str,
         fallback_locale: &str,
         key: &str,
         replacements: &[(&str, &str)],
     ) -> String {
-        let catalog = self.catalog_for(player_locale, fallback_locale);
-        let mut message = lookup(catalog, key)
-            .or_else(|| lookup(&self.en_us, key))
-            .cloned()
-            .unwrap_or_else(|| key.to_string());
-
-        // 只处理原模板里的占位符，替换内容中的花括号不会再次被解释。
-        let template = message.clone();
-        message.clear();
-        let mut remaining = template.as_str();
-        while let Some(start) = remaining.find('{') {
-            message.push_str(&remaining[..start]);
-            let Some(end) = remaining[start..].find('}').map(|end| start + end) else {
-                message.push_str(&remaining[start..]);
-                return message;
-            };
-            let name = &remaining[start + 1..end];
-            if let Some((_, value)) = replacements
-                .iter()
-                .find(|(candidate, _)| *candidate == name)
-            {
-                message.push_str(value);
-            } else {
-                message.push_str(&remaining[start..=end]);
-            }
-            remaining = &remaining[end + 1..];
+        let template = self.text(player_locale, fallback_locale, key);
+        if replacements.is_empty() {
+            return template.to_owned();
         }
-        message.push_str(remaining);
-        message
-    }
-
-    fn catalog_for(&self, player_locale: &str, fallback_locale: &str) -> &Catalog {
-        match language_family(player_locale).or_else(|| language_family(fallback_locale)) {
-            Some(LanguageFamily::Chinese) => &self.zh_cn,
-            Some(LanguageFamily::English) | None => &self.en_us,
-        }
+        apply_replacements(template, replacements)
     }
 }
 
 pub fn diagnostic(locale: &str, key: &str, replacements: &[(&str, &str)]) -> String {
     match CATALOGS.as_ref() {
-        Ok(localizer) => {
+        Ok(catalogs) => {
+            let localizer = Localizer {
+                catalogs: Some(catalogs),
+            };
             localizer.message(locale, "en_us", &format!("diagnostic.{key}"), replacements)
         }
         Err(error) => error.clone(),
     }
 }
 
-fn lookup<'a>(catalog: &'a Catalog, key: &str) -> Option<&'a String> {
+fn lookup<'a>(catalog: &'a Catalog, key: &str) -> Option<&'a str> {
     let (namespace, key) = key.split_once('.')?;
     match namespace {
-        "player" => catalog.player.get(key),
-        "diagnostic" => catalog.diagnostic.get(key),
+        "player" => catalog.player.get(key).map(String::as_str),
+        "diagnostic" => catalog.diagnostic.get(key).map(String::as_str),
         _ => None,
     }
 }
 
-#[derive(Clone, Copy)]
-enum LanguageFamily {
+fn apply_replacements(template: &str, replacements: &[(&str, &str)]) -> String {
+    // 只处理原模板里的占位符，替换内容中的花括号不会再次被解释。
+    let mut message = String::with_capacity(template.len());
+    let mut remaining = template;
+    while let Some(start) = remaining.find('{') {
+        message.push_str(&remaining[..start]);
+        let after_open = &remaining[start + 1..];
+        let Some(end_offset) = after_open.find('}') else {
+            message.push_str(&remaining[start..]);
+            return message;
+        };
+        let candidate = &after_open[..end_offset];
+        if let Some(nested_open) = candidate.find('{') {
+            // 未闭合的 '{' 之后出现新的 '{' 时，原样输出前缀并从新 '{' 继续解析。
+            let next_open = start + 1 + nested_open;
+            message.push_str(&remaining[start..next_open]);
+            remaining = &remaining[next_open..];
+            continue;
+        }
+        if let Some((_, value)) = replacements.iter().find(|(name, _)| *name == candidate) {
+            message.push_str(value);
+        } else {
+            message.push_str(&remaining[start..=start + 1 + end_offset]);
+        }
+        remaining = &after_open[end_offset + 1..];
+    }
+    message.push_str(remaining);
+    message
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LanguageFamily {
     Chinese,
     English,
 }
 
-fn language_family(locale: &str) -> Option<LanguageFamily> {
-    let normalized = locale.trim().to_ascii_lowercase().replace('-', "_");
-    if normalized == "zh" || normalized.starts_with("zh_") {
+pub fn language_family(locale: &str) -> Option<LanguageFamily> {
+    let bytes = locale.trim().as_bytes();
+    let prefix = bytes.get(..2)?;
+    let valid_tail = match bytes.get(2) {
+        None => true,
+        Some(b'_' | b'-') => bytes.len() > 3,
+        Some(_) => false,
+    };
+    if !valid_tail {
+        return None;
+    }
+    if prefix.eq_ignore_ascii_case(b"zh") {
         Some(LanguageFamily::Chinese)
-    } else if normalized == "en" || normalized.starts_with("en_") {
+    } else if prefix.eq_ignore_ascii_case(b"en") {
         Some(LanguageFamily::English)
     } else {
         None
     }
 }
 
+pub fn resolve_language_family(player_locale: &str, fallback_locale: &str) -> LanguageFamily {
+    language_family(player_locale)
+        .or_else(|| language_family(fallback_locale))
+        .unwrap_or(LanguageFamily::English)
+}
+
+pub fn is_supported_locale(locale: &str) -> bool {
+    language_family(locale).is_some()
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
 
-    use super::{EN_US, Localizer, ZH_CN};
+    use super::{
+        EN_US, LanguageFamily, Localizer, ZH_CN, apply_replacements, is_supported_locale,
+        language_family,
+    };
 
     #[test]
     fn locale_selection_and_fallback_work() -> Result<(), String> {
@@ -139,6 +189,33 @@ mod tests {
             "TPSBar enabled."
         );
         Ok(())
+    }
+
+    #[test]
+    fn text_fast_path_returns_catalog_slice() -> Result<(), String> {
+        let localizer = Localizer::load()?;
+        assert_eq!(localizer.text("en_us", "zh_cn", "player.bar.ms"), " ms");
+        assert_eq!(
+            localizer.text("en_us", "zh_cn", "player.missing.key"),
+            "player.missing.key"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn language_family_parses_without_accepting_invalid_prefixes() {
+        assert_eq!(language_family("zh"), Some(LanguageFamily::Chinese));
+        assert_eq!(language_family(" zh-CN "), Some(LanguageFamily::Chinese));
+        assert_eq!(language_family("zh_hans_cn"), Some(LanguageFamily::Chinese));
+        assert_eq!(language_family("EN"), Some(LanguageFamily::English));
+        assert_eq!(language_family("en_us"), Some(LanguageFamily::English));
+        assert_eq!(language_family("en-GB"), Some(LanguageFamily::English));
+        assert!(!is_supported_locale(""));
+        assert!(!is_supported_locale("zh_"));
+        assert!(!is_supported_locale("en-"));
+        assert!(!is_supported_locale("cn"));
+        assert!(!is_supported_locale("english"));
+        assert!(!is_supported_locale("fr_fr"));
     }
 
     #[test]
@@ -177,5 +254,16 @@ mod tests {
         );
         assert_eq!(message, "Unable to access {error}: disk full");
         Ok(())
+    }
+
+    #[test]
+    fn unclosed_brace_does_not_skip_subsequent_placeholder() {
+        assert_eq!(apply_replacements("{a {b}", &[("b", "ok")]), "{a ok");
+        assert_eq!(
+            apply_replacements("错误：{未闭合 {name}", &[("name", "值")]),
+            "错误：{未闭合 值"
+        );
+        assert_eq!(apply_replacements("{{a}}", &[("a", "X")]), "{X}");
+        assert_eq!(apply_replacements("{a", &[("a", "X")]), "{a");
     }
 }

@@ -8,7 +8,10 @@ use pumpkin_plugin_api::{
 use crate::{
     config::BarMetric,
     i18n::diagnostic,
-    runtime::{PERMISSION_NODE, SharedRuntime, lock, player_key, refresh_player, remove_bar},
+    runtime::{
+        PERMISSION_NODE, SharedRuntime, lock, player_key, refresh_player_verified,
+        remove_bar_for_player,
+    },
 };
 
 pub fn build(runtime: SharedRuntime) -> Command {
@@ -58,6 +61,9 @@ impl CommandHandler for ToggleHandler {
         server: Server,
         _args: ConsumedArgs,
     ) -> Result<i32, CommandError> {
+        if !lock(&self.runtime).is_ready() {
+            return Err(unavailable_error(&self.runtime, &sender));
+        }
         if !sender.has_permission(PERMISSION_NODE.to_string()).await {
             return Err(CommandError::CommandFailed(colored_message(
                 &sender_message(&self.runtime, &sender, "player.error.permission_denied"),
@@ -78,6 +84,17 @@ impl CommandHandler for ToggleHandler {
         let locale = player.get_locale();
         let enabled = {
             let mut state = lock(&self.runtime);
+            if !state.is_ready() {
+                return Err(CommandError::CommandFailed(colored_message(
+                    &state.localizer.message(
+                        &locale,
+                        &state.config.fallback_locale,
+                        "player.error.unavailable",
+                        &[],
+                    ),
+                    NamedColor::Red,
+                )));
+            }
             let enabled = state.persistent_state.toggle(key);
             let store = state.state_store.clone();
             if let Err(error) = store.save(&state.persistent_state) {
@@ -93,6 +110,7 @@ impl CommandHandler for ToggleHandler {
                     NamedColor::Red,
                 )));
             }
+            state.mark_state_clean();
             enabled
         };
         let message = {
@@ -109,19 +127,18 @@ impl CommandHandler for ToggleHandler {
             );
             if self.show_hint {
                 message.push(' ');
-                message.push_str(&state.localizer.message(
+                message.push_str(state.localizer.text(
                     &locale,
                     &state.config.fallback_locale,
                     "player.command.empty_hint",
-                    &[],
                 ));
             }
             message
         };
         if enabled {
-            refresh_player(&server, player, &self.runtime).await;
+            refresh_player_verified(&server, player, &self.runtime).await;
         } else {
-            remove_bar(&self.runtime, key).await;
+            remove_bar_for_player(&self.runtime, key, player).await;
         }
         sender.send_message(colored_message(
             &message,
@@ -147,6 +164,9 @@ impl CommandHandler for SetMetricHandler {
         server: Server,
         _args: ConsumedArgs,
     ) -> Result<i32, CommandError> {
+        if !lock(&self.runtime).is_ready() {
+            return Err(unavailable_error(&self.runtime, &sender));
+        }
         if !sender.has_permission(PERMISSION_NODE.to_string()).await {
             return Err(CommandError::CommandFailed(colored_message(
                 &sender_message(&self.runtime, &sender, "player.error.permission_denied"),
@@ -167,39 +187,50 @@ impl CommandHandler for SetMetricHandler {
         let locale = player.get_locale();
         let (message, is_enabled) = {
             let mut state = lock(&self.runtime);
-            let previous = state.persistent_state.set_metric(key, self.metric);
-            let store = state.state_store.clone();
-            if let Err(error) = store.save(&state.persistent_state) {
-                state.persistent_state.restore_metric(key, previous);
-                tracing::warn!(%error, "{}", diagnostic(&state.config.fallback_locale, "state.save_failed", &[]));
+            if !state.is_ready() {
                 return Err(CommandError::CommandFailed(colored_message(
                     &state.localizer.message(
                         &locale,
                         &state.config.fallback_locale,
-                        "player.error.state_save",
+                        "player.error.unavailable",
                         &[],
                     ),
                     NamedColor::Red,
                 )));
             }
+            if state.persistent_state.metric_override(key) != Some(self.metric) {
+                let previous = state.persistent_state.set_metric(key, self.metric);
+                let store = state.state_store.clone();
+                if let Err(error) = store.save(&state.persistent_state) {
+                    state.persistent_state.restore_metric(key, previous);
+                    tracing::warn!(%error, "{}", diagnostic(&state.config.fallback_locale, "state.save_failed", &[]));
+                    return Err(CommandError::CommandFailed(colored_message(
+                        &state.localizer.message(
+                            &locale,
+                            &state.config.fallback_locale,
+                            "player.error.state_save",
+                            &[],
+                        ),
+                        NamedColor::Red,
+                    )));
+                }
+                state.mark_state_clean();
+            }
+            let metric_label = state.localizer.text(
+                &locale,
+                &state.config.fallback_locale,
+                self.metric.translation_key(),
+            );
             let message = state.localizer.message(
                 &locale,
                 &state.config.fallback_locale,
                 "player.command.metric_set",
-                &[(
-                    "metric",
-                    &state.localizer.message(
-                        &locale,
-                        &state.config.fallback_locale,
-                        self.metric.translation_key(),
-                        &[],
-                    ),
-                )],
+                &[("metric", metric_label)],
             );
             (message, state.persistent_state.is_enabled(key))
         };
         if is_enabled {
-            refresh_player(&server, player, &self.runtime).await;
+            refresh_player_verified(&server, player, &self.runtime).await;
         }
         sender.send_message(colored_message(&message, NamedColor::Green));
         Ok(1)
@@ -214,6 +245,13 @@ impl BarMetric {
             Self::Ping => "player.metric.ping",
         }
     }
+}
+
+fn unavailable_error(runtime: &SharedRuntime, sender: &CommandSender) -> CommandError {
+    CommandError::CommandFailed(colored_message(
+        &sender_message(runtime, sender, "player.error.unavailable"),
+        NamedColor::Red,
+    ))
 }
 
 fn sender_message(runtime: &SharedRuntime, sender: &CommandSender, key: &str) -> String {

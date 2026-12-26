@@ -18,7 +18,7 @@ use pumpkin_plugin_api::{
 
 use crate::{
     config::load_or_create,
-    events::{JoinHandler, LeaveHandler},
+    events::{ChangeWorldHandler, JoinHandler, LeaveHandler, RespawnHandler},
     i18n::{Localizer, diagnostic},
     runtime::{
         PERMISSION_NODE, RuntimeState, SharedRuntime, lock, new_shared_runtime, refresh_all,
@@ -80,6 +80,7 @@ impl Plugin for TpsBarPlugin {
         if let Some(warning) = &loaded_state.warning {
             tracing::warn!(%warning);
         }
+        let state_dirty = loaded_state.warning.is_some();
 
         let refresh_interval_ticks = loaded_config.config.refresh_interval_ticks;
         let permission_level = permission_level(loaded_config.config.permission.default_op_level);
@@ -101,6 +102,7 @@ impl Plugin for TpsBarPlugin {
             localizer,
             loaded_state.state,
             state_store,
+            state_dirty,
         );
 
         context
@@ -110,25 +112,11 @@ impl Plugin for TpsBarPlugin {
             )
             .await;
 
-        let join_handler_id = context.register_event_handler(
-            JoinHandler {
-                runtime: self.runtime.clone(),
-            },
-            EventPriority::Normal,
-            false,
-        );
-        let leave_handler_id = context.register_event_handler(
-            LeaveHandler {
-                runtime: self.runtime.clone(),
-            },
-            EventPriority::Normal,
-            false,
-        );
         *self
             .event_handler_ids
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) =
-            vec![join_handler_id, leave_handler_id];
+            register_event_handlers(&context, &self.runtime);
 
         let runtime = self.runtime.clone();
         let refresh_task_id =
@@ -183,6 +171,39 @@ impl Plugin for TpsBarPlugin {
         }
         result
     }
+}
+
+fn register_event_handlers(context: &Context, runtime: &SharedRuntime) -> Vec<u32> {
+    vec![
+        context.register_event_handler(
+            JoinHandler {
+                runtime: runtime.clone(),
+            },
+            EventPriority::Normal,
+            false,
+        ),
+        context.register_event_handler(
+            LeaveHandler {
+                runtime: runtime.clone(),
+            },
+            EventPriority::Normal,
+            false,
+        ),
+        context.register_event_handler(
+            RespawnHandler {
+                runtime: runtime.clone(),
+            },
+            EventPriority::Lowest,
+            false,
+        ),
+        context.register_event_handler(
+            ChangeWorldHandler {
+                runtime: runtime.clone(),
+            },
+            EventPriority::Lowest,
+            false,
+        ),
+    ]
 }
 
 const fn permission_level(level: u8) -> PermissionLevel {
