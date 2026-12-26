@@ -1,0 +1,435 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*+*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to verify/publish (e.g. v0.4+0.3.1). Leave empty for dry-run on the selected ref.'
+        required: false
+        type: string
+        default: ''
+      dry_run:
+        description: 'Verify and build artifacts without creating or updating a GitHub Release'
+        required: false
+        type: boolean
+        default: true
+      draft:
+        description: 'Create a new GitHub Release as a draft (ignored if the release already exists)'
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: release-${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-verify:
+    name: Verify and build release artifacts
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.release_meta.outputs.tag }}
+      version: ${{ steps.artifact.outputs.version }}
+      artifact_name: ${{ steps.artifact.outputs.artifact_name }}
+      prerelease: ${{ steps.release_meta.outputs.prerelease }}
+      should_publish: ${{ steps.release_meta.outputs.should_publish }}
+
+    steps:
+      - name: Resolve release tag and mode
+        id: release_meta
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          TAG=""
+          CHECKOUT_REF="$GITHUB_REF"
+          SHOULD_PUBLISH="false"
+
+          if [ "$EVENT_NAME" = "push" ]; then
+            if [ "$GITHUB_REF_TYPE" != "tag" ]; then
+              echo "Release workflow push trigger requires a tag ref." >&2
+              exit 1
+            fi
+            TAG="$GITHUB_REF_NAME"
+            CHECKOUT_REF="$GITHUB_REF"
+            SHOULD_PUBLISH="true"
+          else
+            if [ -n "$INPUT_TAG" ]; then
+              TAG="$INPUT_TAG"
+              CHECKOUT_REF="refs/tags/$INPUT_TAG"
+            elif [ "$GITHUB_REF_TYPE" = "tag" ]; then
+              TAG="$GITHUB_REF_NAME"
+              CHECKOUT_REF="$GITHUB_REF"
+            fi
+
+            if [ "$DRY_RUN" = "false" ]; then
+              if [ -z "$TAG" ]; then
+                echo "Publishing via workflow_dispatch requires specifying a release tag (e.g. v0.4+0.3.1)." >&2
+                exit 1
+              fi
+              SHOULD_PUBLISH="true"
+            fi
+          fi
+
+          if [ -n "$TAG" ]; then
+            if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\+[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+              echo "Invalid release tag format: $TAG (expected v<major>.<minor>+<pumpkin-semver>)" >&2
+              exit 1
+            fi
+          fi
+
+          PRERELEASE="false"
+          if [[ "$TAG" == *-* ]]; then
+            PRERELEASE="true"
+          fi
+
+          {
+            echo "tag=$TAG"
+            echo "checkout_ref=$CHECKOUT_REF"
+            echo "prerelease=$PRERELEASE"
+            echo "should_publish=$SHOULD_PUBLISH"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ steps.release_meta.outputs.checkout_ref }}
+          persist-credentials: false
+
+      - name: Read Rust toolchain configuration
+        id: rust_config
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import os
+          import tomllib
+
+          with open("rust-toolchain.toml", "rb") as f:
+              toolchain = tomllib.load(f)["toolchain"]
+
+          channel = toolchain["channel"].strip()
+          targets = [t.strip() for t in (toolchain.get("targets") or ["wasm32-wasip3"])]
+          wasm_target = next((t for t in targets if t.startswith("wasm32-")), targets[0])
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"channel={channel}\n")
+              out.write(f"targets={','.join(targets)}\n")
+              out.write(f"wasm_target={wasm_target}\n")
+          PY
+
+      - name: Install Rust ${{ steps.rust_config.outputs.channel }}
+        id: toolchain
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: ${{ steps.rust_config.outputs.channel }}
+          targets: ${{ steps.rust_config.outputs.targets }}
+          components: rustfmt, clippy
+
+      - name: Cache Cargo data
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-${{ steps.toolchain.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-${{ steps.toolchain.outputs.cachekey }}-
+
+      - name: Verify metadata and third-party license notices
+        shell: pwsh
+        run: |
+          & ./build/verify.ps1 -SkipArtifacts
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Run host unit tests
+        run: cargo test --locked --target x86_64-unknown-linux-gnu
+
+      - name: Run Clippy (host)
+        run: cargo clippy --locked --target x86_64-unknown-linux-gnu --all-targets -- -D warnings
+
+      - name: Run Clippy (WASM)
+        env:
+          WASM_TARGET: ${{ steps.rust_config.outputs.wasm_target }}
+        run: cargo clippy --locked --target "$WASM_TARGET" --all-targets -- -D warnings
+
+      - name: Build release WASM + ZIP and verify artifacts
+        id: artifact
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ steps.release_meta.outputs.tag }}
+        run: |
+          $outputDirectory = Join-Path $env:RUNNER_TEMP 'tpsbar-release'
+          if (Test-Path -LiteralPath $outputDirectory) {
+            Remove-Item -LiteralPath $outputDirectory -Recurse -Force
+          }
+
+          & ./build/build.ps1 -Release -OutputDirectory $outputDirectory
+
+          $verifyArgs = @{ ArtifactDirectory = $outputDirectory }
+          if (-not [string]::IsNullOrWhiteSpace($env:RELEASE_TAG)) {
+            $verifyArgs['ExpectedVersion'] = $env:RELEASE_TAG
+          }
+          & ./build/verify.ps1 @verifyArgs
+
+          $wasm = Get-ChildItem -LiteralPath $outputDirectory -Filter 'tpsbar-*.wasm' -File | Select-Object -First 1
+          if ($null -eq $wasm) {
+            throw 'Release build produced no tpsbar WASM artifact.'
+          }
+          $version = $wasm.BaseName.Substring('tpsbar-'.Length)
+          $artifactName = "tpsbar-release-$version-$env:GITHUB_SHA"
+
+          $utf8NoBom = [Text.UTF8Encoding]::new($false)
+          [IO.File]::AppendAllText($env:GITHUB_OUTPUT, "version=$version`n", $utf8NoBom)
+          [IO.File]::AppendAllText($env:GITHUB_OUTPUT, "dir=$outputDirectory`n", $utf8NoBom)
+          [IO.File]::AppendAllText($env:GITHUB_OUTPUT, "artifact_name=$artifactName`n", $utf8NoBom)
+
+      - name: Verify SHA256SUMS.txt and generate bilingual release notes
+        shell: bash
+        env:
+          ARTIFACT_DIR: ${{ steps.artifact.outputs.dir }}
+          RELEASE_VERSION: ${{ steps.artifact.outputs.version }}
+          REPO_SLUG: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          (cd "$ARTIFACT_DIR" && sha256sum -c SHA256SUMS.txt)
+
+          python3 - <<'PY'
+          import os
+          import pathlib
+          import re
+
+          artifact_dir = pathlib.Path(os.environ["ARTIFACT_DIR"])
+          version = os.environ["RELEASE_VERSION"]
+          repo_slug = os.environ["REPO_SLUG"]
+          sums_text = (artifact_dir / "SHA256SUMS.txt").read_text(encoding="utf-8").strip()
+
+          lock_text = pathlib.Path("Cargo.lock").read_text(encoding="utf-8")
+          m = re.search(
+              r'(?m)^\[\[package\]\]\r?\nname = "pumpkin-plugin-api"\r?\nversion = "([^"]+)"\r?\nsource = "git\+https://github\.com/Pumpkin-MC/Pumpkin\.git',
+              lock_text,
+          )
+          if not m:
+              raise SystemExit("Failed to read pumpkin-plugin-api version from Cargo.lock")
+          pumpkin_full = m.group(1)
+          pumpkin_semver = pumpkin_full.split("+", 1)[0]
+
+          curated_path = pathlib.Path(".github/release-notes") / f"{version}.md"
+          if curated_path.is_file():
+              notes = curated_path.read_text(encoding="utf-8").rstrip() + "\n"
+              if "SHA256SUMS.txt" not in notes and sums_text not in notes:
+                  notes += (
+                      "\n## 校验和 / Checksums (SHA-256)\n\n"
+                      f"```text\n{sums_text}\n```\n"
+                  )
+          else:
+              zh_bullets = []
+              en_bullets = []
+              changelog_path = pathlib.Path("CHANGELOG.md")
+              if changelog_path.is_file():
+                  lines = changelog_path.read_text(encoding="utf-8").splitlines()
+                  in_section = False
+                  header_re = re.compile(rf"^##\s+{re.escape(version)}(?:\s|$)")
+                  for line in lines:
+                      if header_re.match(line):
+                          in_section = True
+                          continue
+                      if in_section and line.startswith("## "):
+                          break
+                      if in_section and line.startswith("- "):
+                          body = line[2:].strip()
+                          if " / " in body:
+                              left, right = body.split(" / ", 1)
+                              left = left.strip()
+                              right = right.strip()
+                              prefix_m = re.match(r"^([a-z]+(?:\([^)]+\))?:\s+)(.+)$", left)
+                              if prefix_m:
+                                  prefix, zh_desc = prefix_m.group(1), prefix_m.group(2).strip()
+                                  zh_bullets.append(f"- {prefix}{zh_desc}")
+                                  en_bullets.append(f"- {prefix}{right}")
+                              else:
+                                  zh_bullets.append(f"- {left}")
+                                  en_bullets.append(f"- {right}")
+                          else:
+                              zh_bullets.append(f"- {body}")
+                              en_bullets.append(f"- {body}")
+
+              if not zh_bullets:
+                  zh_bullets = [
+                      f"- 详见仓库中的 [CHANGELOG.md](https://github.com/{repo_slug}/blob/{version}/CHANGELOG.md)。"
+                  ]
+              if not en_bullets:
+                  en_bullets = [
+                      f"- See [CHANGELOG.md](https://github.com/{repo_slug}/blob/{version}/CHANGELOG.md) for full details."
+                  ]
+
+              zh_changes = "\n".join(zh_bullets)
+              en_changes = "\n".join(en_bullets)
+
+              notes = "\n".join([
+                  f"# TPSBar {version}",
+                  "",
+                  "# 简体中文",
+                  "",
+                  f"TPSBar `{version}` 是面向 [PumpkinMC](https://pumpkinmc.org/) `{pumpkin_semver}`（`{pumpkin_full}`）的轻量级 TPS / MSPT / Ping BossBar 插件发布版本。",
+                  "",
+                  "## 更新",
+                  "",
+                  zh_changes,
+                  "",
+                  "## 兼容性",
+                  "",
+                  f"- [PumpkinMC](https://pumpkinmc.org/) 跨平台支持，支持的 Pumpkin 版本为 `{pumpkin_semver}`（锁定构建基线：`{pumpkin_full}`）。",
+                  "",
+                  "## 安装与升级",
+                  "",
+                  f"停服并备份插件私有数据目录，用 `tpsbar-{version}.wasm` 替换旧版本插件，确保插件目录中仅保留一个 TPSBar 版本。`tpsbar-{version}.zip` 包含相同的 WASM 文件及完整许可证文档。首次加载或更新 `.wasm` 后，请在服务端控制台按提示确认 `fs.read.data` 和 `fs.write.data` 插件私有目录权限。",
+                  "",
+                  "## 安全、验证与免责声明",
+                  "",
+                  "- 本版本已通过 GitHub Actions 格式检查、主机单元测试、主机与 WASM 严格 Clippy、第三方许可证一致性检查及 ZIP/SHA-256 产物校验。",
+                  "- **个人爱好与免责声明**：本项目为作者个人爱好开发的免费开源插件，无恶意代码、无破坏性行为，仅请求插件私有数据目录读写权限，不访问网络、不修改世界或干扰其他插件；按 Apache License 2.0“按原样（AS IS）”提供，不附带任何明示或暗示担保，作者不承担维护义务或使用责任，与 PumpkinMC 官方无隶属关系。完整第三方许可证随 ZIP 提供。",
+                  "",
+                  "## 校验和（SHA-256）",
+                  "",
+                  "```text",
+                  sums_text,
+                  "```",
+                  "",
+                  "---",
+                  "",
+                  "# English",
+                  "",
+                  f"**TPSBar `{version}`**",
+                  "",
+                  f"TPSBar `{version}` is a lightweight TPS / MSPT / Ping BossBar plugin release for [PumpkinMC](https://pumpkinmc.org/) `{pumpkin_semver}` (`{pumpkin_full}`).",
+                  "",
+                  "## Changes",
+                  "",
+                  en_changes,
+                  "",
+                  "## Compatibility",
+                  "",
+                  f"- Cross-platform support through [PumpkinMC](https://pumpkinmc.org/). Supported Pumpkin version: `{pumpkin_semver}` (locked build baseline: `{pumpkin_full}`).",
+                  "",
+                  "## Installation and upgrade",
+                  "",
+                  f"Stop the server, back up the private plugin data directory, and replace the old plugin with `tpsbar-{version}.wasm` (keep only one TPSBar version in the plugin directory). `tpsbar-{version}.zip` contains the identical WASM binary and full license notices. On first load or after updating the `.wasm` file, approve the `fs.read.data` and `fs.write.data` private data-directory permissions in the server console.",
+                  "",
+                  "## Safety, verification, and disclaimer",
+                  "",
+                  "- Verified by GitHub Actions: `cargo fmt`, host unit tests, strict Clippy on both host and WASM targets, third-party license consistency checks, and ZIP/SHA-256 artifact verification.",
+                  "- **Hobby project & disclaimer**: This is a personal hobby open-source project, non-malicious and non-destructive, requesting only private plugin data-directory read/write permissions with zero network access, world modification, or interference with other plugins. Provided \"AS IS\" under Apache License 2.0 without warranty, maintenance guarantee, or liability, and unaffiliated with PumpkinMC. Full third-party license notices are included in the ZIP.",
+                  "",
+                  "## Checksums (SHA-256)",
+                  "",
+                  "```text",
+                  sums_text,
+                  "```",
+                  "",
+              ])
+
+          (artifact_dir / "release-notes.md").write_text(notes, encoding="utf-8", newline="\n")
+          PY
+
+          {
+            echo "### TPSBar Release Verification (\`${RELEASE_VERSION}\`)"
+            echo ""
+            echo '```text'
+            cat "$ARTIFACT_DIR/SHA256SUMS.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload verified release bundle
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.artifact.outputs.artifact_name }}
+          path: |
+            ${{ steps.artifact.outputs.dir }}/tpsbar-*.wasm
+            ${{ steps.artifact.outputs.dir }}/tpsbar-*.zip
+            ${{ steps.artifact.outputs.dir }}/SHA256SUMS.txt
+            ${{ steps.artifact.outputs.dir }}/release-notes.md
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    name: Publish GitHub Release
+    needs: build-and-verify
+    if: needs.build-and-verify.outputs.should_publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download verified release bundle
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ needs.build-and-verify.outputs.artifact_name }}
+          path: release-bundle
+
+      - name: Verify checksums and publish GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.build-and-verify.outputs.tag }}
+          IS_PRERELEASE: ${{ needs.build-and-verify.outputs.prerelease }}
+          IS_DRAFT: ${{ github.event_name == 'workflow_dispatch' && inputs.draft || 'false' }}
+        run: |
+          set -euo pipefail
+          cd release-bundle
+
+          sha256sum -c SHA256SUMS.txt
+
+          WASM="tpsbar-${RELEASE_TAG}.wasm"
+          ZIP="tpsbar-${RELEASE_TAG}.zip"
+          test -s "$WASM"
+          test -s "$ZIP"
+          test -s release-notes.md
+
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $RELEASE_TAG already exists; uploading verified assets without overwriting release notes."
+            gh release upload "$RELEASE_TAG" "$WASM" "$ZIP" SHA256SUMS.txt \
+              --repo "$GITHUB_REPOSITORY" \
+              --clobber
+          else
+            args=(
+              "$RELEASE_TAG"
+              "$WASM"
+              "$ZIP"
+              "SHA256SUMS.txt"
+              --repo "$GITHUB_REPOSITORY"
+              --title "TPSBar $RELEASE_TAG"
+              --notes-file release-notes.md
+            )
+            if [ "$IS_PRERELEASE" = "true" ]; then
+              args+=(--prerelease)
+            fi
+            if [ "$IS_DRAFT" = "true" ]; then
+              args+=(--draft)
+            fi
+            gh release create "${args[@]}"
+          fi
+
+          RELEASE_URL="$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json url --jq .url)"
+          {
+            echo "### Published GitHub Release: [TPSBar \`${RELEASE_TAG}\`](${RELEASE_URL})"
+            echo ""
+            echo '```text'
+            cat SHA256SUMS.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

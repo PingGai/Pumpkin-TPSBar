@@ -5,6 +5,9 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.IO.Compression
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+
 $projectRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $versionPath = Join-Path $projectRoot 'build/version.txt'
 $manifestPath = Join-Path $projectRoot 'Cargo.toml'
@@ -22,8 +25,23 @@ if (-not $toolchainMatch.Success) {
 }
 $toolchain = $toolchainMatch.Groups['channel'].Value
 
+$wasmTarget = 'wasm32-wasip3'
+$targetsMatch = [regex]::Match($toolchainConfiguration, '(?m)^targets\s*=\s*\[(?<targets>[^\]]*)\]')
+if ($targetsMatch.Success) {
+    foreach ($match in [regex]::Matches($targetsMatch.Groups['targets'].Value, '"([^"]+)"')) {
+        if ($match.Groups[1].Value -like 'wasm32-*') {
+            $wasmTarget = $match.Groups[1].Value
+            break
+        }
+    }
+}
+
 $manifest = [IO.File]::ReadAllText($manifestPath, [Text.Encoding]::UTF8)
-$packageVersionMatch = [regex]::Match($manifest, '(?m)^version\s*=\s*"(?<version>[^"]+)"')
+$packageSectionMatch = [regex]::Match($manifest, '(?ms)^\[package\]\s*(?<body>.*?)(?:^\[|\z)')
+if (-not $packageSectionMatch.Success) {
+    throw 'Cargo.toml 中未找到 [package] 段。'
+}
+$packageVersionMatch = [regex]::Match($packageSectionMatch.Groups['body'].Value, '(?m)^version\s*=\s*"(?<version>[^"]+)"')
 if (-not $packageVersionMatch.Success) {
     throw 'Cargo.toml 中未找到 package version。'
 }
@@ -47,7 +65,7 @@ if ($pumpkinSemver -notmatch '^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$') {
 if ($Release) {
     $artifactVersion = "v$releaseLine+$pumpkinSemver"
 } else {
-    $timestamp = Get-Date -Format 'yyyyMMddHHmm'
+    $timestamp = (Get-Date).ToUniversalTime().ToString('yyyyMMddHHmm', [Globalization.CultureInfo]::InvariantCulture)
     $artifactVersion = "$releaseLine.0-dev.$timestamp+$pumpkinSemver"
 }
 
@@ -60,11 +78,46 @@ if ([string]::IsNullOrWhiteSpace($OutputDirectory)) {
 }
 $destinationDirectory = [IO.Path]::GetFullPath($destinationDirectory)
 
+$artifactName = "tpsbar-$artifactVersion.wasm"
+$destinationPath = Join-Path $destinationDirectory $artifactName
+$archivePath = Join-Path $destinationDirectory "tpsbar-$artifactVersion.zip"
+
+if (Test-Path -LiteralPath $destinationPath) {
+    throw "目标产物已存在，拒绝覆盖：$destinationPath"
+}
+if (Test-Path -LiteralPath $archivePath) {
+    throw "目标分发包已存在，拒绝覆盖：$archivePath"
+}
+
+$requiredRootFiles = @(
+    (Join-Path $projectRoot 'LICENSE')
+    (Join-Path $projectRoot 'NOTICE')
+    (Join-Path $projectRoot 'THIRD-PARTY-NOTICES.md')
+)
+foreach ($requiredFile in $requiredRootFiles) {
+    if (-not (Test-Path -LiteralPath $requiredFile -PathType Leaf)) {
+        throw "缺少必需的分发文件：$requiredFile"
+    }
+    if ((Get-Item -LiteralPath $requiredFile).Length -le 0) {
+        throw "分发文件为空：$requiredFile"
+    }
+}
+
+$licensesDirectory = Join-Path $projectRoot 'LICENSES'
+if (-not (Test-Path -LiteralPath $licensesDirectory -PathType Container)) {
+    throw "缺少许可证目录：$licensesDirectory"
+}
+[string[]]$licenseFiles = @([IO.Directory]::EnumerateFiles($licensesDirectory))
+if ($licenseFiles.Length -eq 0) {
+    throw "许可证目录为空：$licensesDirectory"
+}
+[Array]::Sort($licenseFiles, [StringComparer]::Ordinal)
+
 $previousBuildVersion = $env:TPSBAR_BUILD_VERSION
 $env:TPSBAR_BUILD_VERSION = if ($Release) { "$releaseLine.0+$pumpkinSemver" } else { $artifactVersion }
 Push-Location -LiteralPath $projectRoot
 try {
-    & rustup run $toolchain cargo build --locked --release --target wasm32-wasip3
+    & rustup run $toolchain cargo build --locked --release --target $wasmTarget
     if ($LASTEXITCODE -ne 0) {
         throw "Cargo 构建失败，退出代码：$LASTEXITCODE"
     }
@@ -73,47 +126,67 @@ try {
     $env:TPSBAR_BUILD_VERSION = $previousBuildVersion
 }
 
-$sourceArtifact = Join-Path $projectRoot 'target/wasm32-wasip3/release/tpsbar.wasm'
+$sourceArtifact = Join-Path $projectRoot "target/$wasmTarget/release/tpsbar.wasm"
 if (-not (Test-Path -LiteralPath $sourceArtifact -PathType Leaf)) {
     throw "未找到构建产物：$sourceArtifact"
 }
 
 [IO.Directory]::CreateDirectory($destinationDirectory) | Out-Null
-$artifactName = "tpsbar-$artifactVersion.wasm"
-$destinationPath = Join-Path $destinationDirectory $artifactName
-if (Test-Path -LiteralPath $destinationPath -PathType Leaf) {
+if (Test-Path -LiteralPath $destinationPath) {
     throw "目标产物已存在，拒绝覆盖：$destinationPath"
 }
-[IO.File]::Copy($sourceArtifact, $destinationPath)
-Write-Host "已生成：$destinationPath"
-
-# 同时提供包含许可证的完整分发包；独立 WASM 仍可直接安装。
-$archivePath = Join-Path $destinationDirectory "tpsbar-$artifactVersion.zip"
 if (Test-Path -LiteralPath $archivePath) {
     throw "目标分发包已存在，拒绝覆盖：$archivePath"
 }
-$distributionFiles = @(
-    $destinationPath
-    (Join-Path $projectRoot 'LICENSE')
-    (Join-Path $projectRoot 'NOTICE')
-    (Join-Path $projectRoot 'THIRD-PARTY-NOTICES.md')
-    (Join-Path $projectRoot 'LICENSES')
-)
-$archiveStream = [IO.File]::Open($archivePath, [IO.FileMode]::CreateNew)
-$archive = [IO.Compression.ZipArchive]::new($archiveStream, [IO.Compression.ZipArchiveMode]::Create)
+
+$wasmCopied = $false
+$archiveStream = $null
+$archive = $null
+$archiveCompleted = $false
 try {
+    [IO.File]::Copy($sourceArtifact, $destinationPath)
+    $wasmCopied = $true
+
+    # 同时提供包含许可证的完整分发包；独立 WASM 仍可直接安装。
+    $archiveStream = [IO.File]::Open($archivePath, [IO.FileMode]::CreateNew)
+    $archive = [IO.Compression.ZipArchive]::new($archiveStream, [IO.Compression.ZipArchiveMode]::Create)
+
+    $distributionFiles = @($destinationPath) + $requiredRootFiles
     foreach ($item in $distributionFiles) {
-        if ([IO.Directory]::Exists($item)) {
-            foreach ($file in [IO.Directory]::EnumerateFiles($item)) {
-                $entryName = "LICENSES/" + [IO.Path]::GetFileName($file)
-                [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $file, $entryName) | Out-Null
-            }
-        } else {
-            [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $item, [IO.Path]::GetFileName($item)) | Out-Null
+        [IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
+            $archive,
+            $item,
+            [IO.Path]::GetFileName($item),
+            [IO.Compression.CompressionLevel]::Optimal
+        ) | Out-Null
+    }
+    foreach ($file in $licenseFiles) {
+        $entryName = 'LICENSES/' + [IO.Path]::GetFileName($file)
+        [IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
+            $archive,
+            $file,
+            $entryName,
+            [IO.Compression.CompressionLevel]::Optimal
+        ) | Out-Null
+    }
+
+    $archiveCompleted = $true
+} finally {
+    if ($null -ne $archive) {
+        $archive.Dispose()
+    }
+    if ($null -ne $archiveStream) {
+        $archiveStream.Dispose()
+    }
+    if (-not $archiveCompleted) {
+        if (Test-Path -LiteralPath $archivePath) {
+            Remove-Item -LiteralPath $archivePath -Force -ErrorAction SilentlyContinue
+        }
+        if ($wasmCopied -and (Test-Path -LiteralPath $destinationPath)) {
+            Remove-Item -LiteralPath $destinationPath -Force -ErrorAction SilentlyContinue
         }
     }
-} finally {
-    $archive.Dispose()
-    $archiveStream.Dispose()
 }
+
+Write-Host "已生成：$destinationPath"
 Write-Host "已生成：$archivePath"
