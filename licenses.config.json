@@ -23,7 +23,7 @@
   },
   "manualSources": [
     {
-      "name": "Pumpkin Plugin WIT 0.2 (Pumpkin 0.3.0+26.4-26.70)",
+      "name": "Pumpkin Plugin WIT 0.2 (Pumpkin 0.3.1+26.4.1-26.70)",
       "licenseExpression": "MIT OR Apache-2.0",
       "selectedLicense": "Apache-2.0",
       "reason": "WIT binding input is not represented as a Cargo package"
