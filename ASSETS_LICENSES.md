@@ -6,4 +6,8 @@ BossBar 使用 Minecraft 客户端与 Pumpkin 服务端提供的原生 UI，不�
 
 ## 项目自有截图
 
-- `assets/screenshots/tpsbar-example.png`：由 PING 提供的 TPSBar 运行效果截图，用于 README 的功能展示。截图不包含第三方素材，随本项目 Apache License 2.0 发布。
+以下截图均由 PING 制作并提供，用于展示 TPSBar 的界面与游戏内运行效果，不包含第三方素材，随本项目 Apache License 2.0 发布：
+
+- `assets/screenshots/tpsbar-example.png`：用于中英文 README 的 TPSBar 效果展示截图。
+- `assets/screenshots/Preview.png`：TPSBar 预览截图存档。
+- `assets/screenshots/in-game.png`：TPSBar 游戏内实机运行截图存档。

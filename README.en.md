@@ -2,7 +2,7 @@
 
 [简体中文](README.md) | [English](README.en.md)
 
-TPSBar is a Rust/WASM plugin for Pumpkin servers. Each player can independently toggle their performance BossBar with `/tpsbar`. Their choice is stored in the plugin's private data directory and persists across reconnects and server restarts.
+TPSBar is a Rust/WASM plugin for Pumpkin servers. Each player can independently toggle their performance BossBar with `/tpsbar` and choose their personal progress metric. Choices are stored in the plugin's private data directory and persist across reconnects and server restarts.
 
 ![TPSBar preview](assets/screenshots/tpsbar-example.png)
 
@@ -14,17 +14,18 @@ TPS: 20.00  MSPT: 19.24 ms  PING: 8 ms
 
 The interface layout is inspired by the familiar TPSBar design in Purpur.
 
-Current `main` targets **Pumpkin 0.3.0** (`0.3` development line). The latest published stable release is **[v0.3+0.2.1](https://github.com/PingGai/Pumpkin-TPSBar/releases/tag/v0.3%2B0.2.1)** for Pumpkin 0.2.1; the previous release is [v0.2+0.2.1](https://github.com/PingGai/Pumpkin-TPSBar/releases/tag/v0.2%2B0.2.1).
+Release line **`0.4`** (**`v0.4+0.3.1`**) targets **Pumpkin `0.3.1`** (`0.3.1+26.4.1-26.70`, `pumpkin:plugin@0.2.1` / WASIp3). Pumpkin `0.3.0` (host interface `0.2.0`) is **not** supported by the `0.2.1` WIT build; servers running Pumpkin `0.2.1` should continue using **[v0.3+0.2.1](https://github.com/PingGai/Pumpkin-TPSBar/releases/tag/v0.3%2B0.2.1)** (previous release: [v0.2+0.2.1](https://github.com/PingGai/Pumpkin-TPSBar/releases/tag/v0.2%2B0.2.1)).
 
 ## Features
 
 - Disabled by default and only shown to players who explicitly run `/tpsbar`.
 - Independent BossBar, ping value, progress metric, and persistent preference for every player.
 - Both `/tpsbar empty=toggle` and `/tpsbar` toggle the bar. Only the explicit `empty=toggle` form shows the tip about omitting the subcommand; `/tpsbar` only confirms the toggle result. The literal subcommand appears in client completion.
-- Reads TPS, MSPT, and ping through official Pumpkin APIs without modifying the world or game logic.
+- Reads TPS, MSPT, and ping through official Pumpkin APIs without modifying worlds, game logic, or other plugins.
 - Fills the BossBar by MSPT by default: `50 MSPT` fills the bar; switch the metric in config or with `/tpsbar by mspt|tps|ping`.
 - Color-coded TPS, MSPT, and ping values, with light-gray labels and units.
-- Refreshes every 20 ticks by default, using one server sample for all enabled players.
+- Refreshes every 20 ticks by default using one server sample for all enabled players, deduplicating host BossBar updates when title, progress, and color have not changed.
+- Automatically reattaches the BossBar after respawns and world/dimension changes so neither Java nor Bedrock clients lose or duplicate the bar.
 - Available to Pumpkin permission level 3 (administrator) and above by default.
 - Built-in Simplified Chinese and English messages selected from each client's locale, with a configurable fallback locale.
 - Removes only BossBars owned by this plugin when a player disconnects, loses permission, or the plugin unloads.
@@ -56,13 +57,13 @@ BossBar progress defaults:
 
 Players with permission can select their own metric with `/tpsbar by mspt`, `/tpsbar by tps`, or `/tpsbar by ping`. Other players are unaffected, and the selection survives reconnects and restarts. `bar.metric` supplies the default for players without an override. The `by` command does not enable a disabled bar.
 
-The bar color always follows MSPT; its length follows the personal metric. Pumpkin derives TPS from average MSPT over roughly 100 ticks, and TPSBar caps it at `target_tps`. The value has no fixed 1 / 5 / 15 minute window. Refresh intervals use server ticks, so elapsed time between updates grows when the server slows down.
+The bar color always follows MSPT; its length follows the personal metric. Pumpkin derives TPS from average MSPT over roughly 100 ticks, and TPSBar caps it at `target_tps`. The value has no fixed 1 / 5 / 15 minute window. Refresh intervals use server ticks, so elapsed time between updates grows when the server slows down. Config and state file reads are bounded to `1 MiB`, and validation checks both `fallback_locale` and `thresholds.tps.yellow_below <= target_tps`.
 
-The state file is versioned JSON. Version 0.3 reads 0.2 toggle preferences directly; missing metric overrides use the configured default. Saves use synced temporary files and backup recovery, including copies left by interrupted backup rotation. If existing state files have no usable recovery copy, loading or saving stops and the original files are preserved. Restore a valid backup or move the damaged files aside before retrying. Back up the private plugin data directory before upgrading; saving preferences after downgrading to 0.2 discards the personal metric fields added in 0.3.
+The state file is versioned JSON (schema 1). Version 0.4 reads 0.2/0.3 toggle and metric preferences directly (normalizing uppercase or hyphenated UUID keys on load); missing metric overrides use the configured default. Saves use synced temporary files and backup recovery, including copies left by interrupted backup rotation. If existing state files have no usable recovery copy, loading or saving stops and the original files are preserved. Restore a valid backup or move the damaged files aside before retrying. Back up the private plugin data directory before upgrading; saving preferences after downgrading to 0.2 discards the personal metric fields added in 0.3+.
 
 ## I18N strategy
 
-TPSBar selects `zh_cn` or `en_us` from each player's locale; unsupported languages use `fallback_locale`. The JSON catalogs list `player` first for player messages and labels, followed by `diagnostic` for console output, logs, configuration errors, and storage errors. Diagnostics use the configured locale, or the built-in Chinese default when configuration cannot be parsed. Save failures show players a friendly message; paths and underlying errors remain in server logs. Catalogs are compiled into the WASM and require a rebuild after edits.
+TPSBar selects `zh_cn` or `en_us` from each player's locale; unsupported languages use `fallback_locale`. The JSON catalogs list `player` first for player messages and labels, followed by `diagnostic` for console output, logs, configuration errors, and storage errors. Diagnostics use the configured locale, or the built-in Chinese default when configuration cannot be parsed or `fallback_locale` is unsupported. Save failures show players a friendly message; paths and underlying errors remain in server logs. Catalogs are compiled into the WASM and require a rebuild after edits.
 
 Pumpkin checks command permissions before invoking the plugin. Unknown-command or syntax feedback for users without permission comes from the host and cannot be replaced by these plugin catalogs.
 
@@ -70,25 +71,29 @@ Pumpkin checks command permissions before invoking the plugin. Unknown-command o
 
 Rust 1.100 or later and the `wasm32-wasip3` target are required. `rust-toolchain.toml` pins the verified Rust 1.100.1 toolchain:
 
-The Plugin API is pinned to the Pumpkin `0.3.0+26.4-26.70` tag at commit `6f6321a824462476d958f854b29c11bf005e6993` (`pumpkin:plugin@0.2.0` async WIT / WASIp3), so local and CI builds use the same upstream source.
+The Plugin API is pinned to the Pumpkin `0.3.1+26.4.1-26.70` tag at commit `07c5eb107981e8d8128d55bffa96ed9d1b480b6d` (`pumpkin:plugin@0.2.1` async WIT / WASIp3), so local and CI builds use the same upstream source.
 
 ```powershell
 rustup target add wasm32-wasip3
-cargo +1.100.1 fmt --check
-cargo +1.100.1 test --locked --target x86_64-pc-windows-msvc
-cargo +1.100.1 clippy --locked --target x86_64-pc-windows-msvc --all-targets -- -D warnings
-cargo +1.100.1 build --locked --release
+rustup run 1.100.1 cargo fmt --all -- --check
+rustup run 1.100.1 cargo test --locked --target x86_64-pc-windows-msvc
+rustup run 1.100.1 cargo clippy --locked --target x86_64-pc-windows-msvc --all-targets -- -D warnings
+rustup run 1.100.1 cargo clippy --locked --target wasm32-wasip3 --all-targets -- -D warnings
+rustup run 1.100.1 cargo build --locked --release
 ```
 
-`.cargo/config.toml` sets `wasm32-wasip3` as the default target. `build/version.txt` is the single release-line source and currently contains `0.3`; Cargo metadata stays at `0.3.0`. Cargo's raw output is written to `target/wasm32-wasip3/release/tpsbar.wasm`.
+`.cargo/config.toml` sets `wasm32-wasip3` as the default target. `build/version.txt` is the single release-line source and currently contains `0.4`; Cargo metadata stays at `0.4.0`. Cargo's raw output is written to `target/wasm32-wasip3/release/tpsbar.wasm`.
 
-For a local development snapshot, run `.\build\build.ps1`; it writes `tpsbar-0.3.0-dev.<12-digit timestamp>+0.3.0.wasm` to `publish/`. For a release, run `.\build\build.ps1 -Release -OutputDirectory ..\..\OUTPUT\tpsbar` to create `tpsbar-v0.3+0.3.0.wasm`. GitHub Actions calls the same build script: non-tag builds use timestamped snapshots, while a matching `v0.3+0.3.0` tag uses the release version. The ZIP distribution includes the same WASM, the project license, and third-party licenses.
+For a local development snapshot, run `.\build\build.ps1`; it writes `tpsbar-0.4.0-dev.<12-digit UTC timestamp>+0.3.1.wasm` and its matching `.zip` to `publish/`. For a release, run `.\build\build.ps1 -Release -OutputDirectory ..\..\OUTPUT\tpsbar` to create `tpsbar-v0.4+0.3.1.wasm` and `tpsbar-v0.4+0.3.1.zip`, then run `.\build\verify.ps1 -ArtifactDirectory ..\..\OUTPUT\tpsbar -ExpectedVersion v0.4+0.3.1` to verify the bundle and generate `SHA256SUMS.txt`. The ZIP distribution includes the same WASM, `LICENSE`, `NOTICE`, and third-party licenses.
 
-GitHub Actions runs formatting, tests, Clippy, and a WASM release build on pushes, pull requests, and manual dispatches, then uploads the WASM artifact for download.
+The GitHub Actions CI/CD pipeline runs formatting, unit tests, strict host and WASM Clippy checks, builds, and artifact/license consistency verification on pushes, pull requests, and manual dispatches, uploading `.wasm`, `.zip`, and `SHA256SUMS.txt`. Pushing a matching `v*+*` tag (such as `v0.4+0.3.1`) automatically verifies and publishes a bilingual GitHub Release with checksums.
 
 ### Pumpkin compatibility
 
-Cross-platform support through [PumpkinMC](https://pumpkinmc.org/). Supported Pumpkin version: `0.3.0` (`0.3.0+26.4-26.70`).
+Cross-platform support through [PumpkinMC](https://pumpkinmc.org/):
+
+- **`v0.4+0.3.1`**: supports Pumpkin **`0.3.1`** (`0.3.1+26.4.1-26.70`, `pumpkin:plugin@0.2.1`, WASIp3). Pumpkin `0.3.0` (which only provides host interface `pumpkin:plugin@0.2.0`) is **not** supported by this build.
+- **`v0.3+0.2.1`**: supports Pumpkin **`0.2.1`**.
 
 ## Installation
 
@@ -98,7 +103,9 @@ Open a terminal in the directory containing the Pumpkin executable and install w
 ppm install 0Y9WQt4l
 ```
 
-Alternatively, place `tpsbar-v0.3+0.3.0.wasm` (or `tpsbar-v0.3+0.2.1.wasm` for Pumpkin 0.2.1) from the Release in Pumpkin's plugin directory and start the server. On first load, Pumpkin asks for the plugin's two private data-directory permissions. TPSBar requests only:
+Alternatively, place `tpsbar-v0.4+0.3.1.wasm` (or `tpsbar-v0.3+0.2.1.wasm` for Pumpkin 0.2.1) from the Release in Pumpkin's plugin directory and start the server. You can verify downloaded files against `SHA256SUMS.txt`.
+
+On first load (and after upgrading or rebuilding the `.wasm` on Pumpkin `0.3.1+`, since the host prompts permissions one by one and keys approvals by `.wasm` SHA-256 hash), Pumpkin asks you to approve the plugin's two private data-directory permissions. TPSBar requests only:
 
 - `fs.read.data`
 - `fs.write.data`
@@ -107,9 +114,16 @@ It does not request network access, system information, or filesystem access out
 
 ## Compatibility
 
-- Java clients: support segmented rich-text colors in the title.
-- Bedrock clients: Pumpkin currently converts BossBar titles to plain text. Values and the BossBar color remain visible, but per-segment title colors may be lost.
+- Java clients: support segmented rich-text colors in the title, with automatic BossBar reattachment after respawns and dimension transitions.
+- Bedrock clients: Pumpkin currently converts BossBar titles to plain text. Values and the BossBar color remain visible, but per-segment title colors may be lost; BossBars are automatically reattached after dimension transitions.
 - TPS is capped at the configured target value, avoiding values above 20 from the raw official `1000 / MSPT` calculation when MSPT is very low.
+
+## Disclaimer
+
+- **Personal hobby project**: TPSBar is a personal, hobby open-source project built for personal use. It is not a commercial product and comes with no guarantee of ongoing maintenance, response times, or feature commitments.
+- **Non-malicious & non-destructive**: This plugin is a read-only performance HUD with no malicious, hidden, or destructive behavior. It requests only the minimal private data-directory permissions (`fs.read.data` and `fs.write.data`), performs zero network requests, and never modifies worlds, player saves, or other plugins. All source code is open for inspection and independent builds.
+- **Provided "AS IS" without warranty or liability**: Provided "AS IS" under the [Apache License 2.0](LICENSE), without any express or implied warranties (including merchantability or fitness for a particular purpose). The author and contributors assume no liability for any direct or indirect damages or risks arising from using or being unable to use this software.
+- **Unaffiliated third-party project**: This project is independent and is not affiliated with, sponsored by, or endorsed by PumpkinMC, Minecraft, or Mojang AB.
 
 ## License
 

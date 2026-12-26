@@ -1,12 +1,15 @@
 # 更新记录
 
-## v0.3 开发版 + Pumpkin 0.3.0 - 2026-12-20
+## v0.4+0.3.1 - 2026-12-27
 
-- feat(compat): 适配 Pumpkin `0.3.0+26.4-26.70`（`pumpkin:plugin@0.2.0` 异步 WIT 与 `wasm32-wasip3`），更新生命周期、命令、事件、定时任务与 BossBar 异步调用，并将工具链与 CI 升至 Rust `1.100.1` / Adapt to Pumpkin `0.3.0+26.4-26.70` (`pumpkin:plugin@0.2.0` async WIT and `wasm32-wasip3`) across lifecycle, commands, events, scheduler, and BossBar calls, and upgrade the toolchain and CI to Rust `1.100.1`.
-- fix(runtime): 防止加载失败后卸载回调写入未初始化状态；修复异步刷新期间可能出现的重复或残留 BossBar、并发误删新 BossBar 与颜色重复发包问题，并在玩家加入时立即清理旧条并恢复显示 / Guard `on_unload` against saving uninitialized state after failed loads, prevent async refresh races and redundant color updates, and immediately refresh on player join.
-- fix(display): 清洗负零、负数与非有限 MSPT 显示值，避免标题出现 `-0.00` 或 `NaN` / Sanitize negative zero, negative, and non-finite MSPT values before formatting titles.
-- fix(config): 配置校验失败时按已解析的 `fallback_locale` 输出完整诊断信息，并在默认配置写入失败时清理半截文件 / Format validation fallback warnings consistently with the parsed `fallback_locale` and remove partial default config files on write error.
-- fix(docs): 修正中英 README 安装章节残留的 `v0.2` 文件名并补充 Pumpkin `0.3.0` 兼容说明，为 CI 测试与 Clippy 补齐 `--locked` / Fix stale `v0.2` filename in README install instructions, document Pumpkin `0.3.0` compatibility, and pass `--locked` in CI.
+- feat(compat): 适配 Pumpkin `0.3.1+26.4.1-26.70`（`pumpkin:plugin@0.2.1` 异步 WIT 与 `wasm32-wasip3`），更新生命周期、命令、事件、定时任务与 BossBar 异步调用，并将发布线升至 `0.4`、工具链升至 Rust `1.100.1` / Adapt to Pumpkin `0.3.1+26.4.1-26.70` (`pumpkin:plugin@0.2.1` async WIT and `wasm32-wasip3`), bump the release line to `0.4`, and upgrade the toolchain to Rust `1.100.1`.
+- fix(runtime): 按玩家 UUID 串行化 BossBar 异步变更并合并并发操作，消除颜色缓存失步与创建竞态；增加跨维度重生丢包宽限窗口、按 `entity_id` 校验离线清理、直接调用 `remove_player` 处理终末之诗场景，并在重生与切换世界后延迟重建 BossBar 兼容 Java 与 Bedrock 客户端 / Serialize per-player BossBar async mutations with coalescing to prevent color/create races, add a consecutive-miss grace window and `entity_id`-checked leave cleanup, remove bars directly via `remove_player` when a player handle is available, and reattach bars after respawns and world changes for Java and Bedrock clients.
+- perf(runtime): 缓存已发送的标题渲染键、进度与颜色，未变化时跳过标题构建与宿主发包；优化 `i18n` 零分配语言簇解析与无占位符快速路径，并移除未使用的 `toml_writer` 依赖特性 / Deduplicate unchanged BossBar title, health, and color updates, add zero-allocation locale parsing and fast-path lookups in `i18n`, and drop the unused `toml_writer` feature.
+- fix(commands): 为 `/tpsbar` 与 `/tpsbar by` 补充未初始化与卸载中保护，跳过无变化的个人指标写盘，并复用已校验权限避免重复宿主调用 / Guard command handlers when uninitialized or shutting down, skip no-op disk writes for unchanged personal metrics, and avoid redundant permission roundtrips.
+- fix(state): 为配置与状态文件读取增加 `1 MiB` 上限，修复备份轮换窗口与临时文件残留，支持自动规范化大写或带连字符的 UUID 键，并跟踪脏标记跳过无变更卸载写盘 / Bound config and state reads to `1 MiB`, harden backup rotation and temp-file cleanup, normalize uppercase/hyphenated UUID keys on load, and skip clean shutdown writes via dirty tracking.
+- fix(config): 校验 `fallback_locale` 与 `thresholds.tps.yellow_below <= target_tps`，在校验回退时保留受支持的 `fallback_locale`，修复默认配置写入失败残留与 `i18n` 未闭合 `{` 占位符解析，并清洗负零与非有限 MSPT 显示值 / Validate `fallback_locale` and `thresholds.tps.yellow_below <= target_tps`, retain supported `fallback_locale` across validation fallbacks, fix unclosed `{` placeholder parsing, and sanitize negative/non-finite MSPT display values.
+- ci(release): 升级 CI/CD 至 Node 24 Actions，补齐主机与 WASM 目标严格 Clippy、跨平台 `build.ps1`/`verify.ps1` 校验、`SHA256SUMS.txt` 与基于标签的双语自动 Release 发布，并改进第三方许可证非破坏性更新脚本 / Upgrade CI/CD to Node 24 actions with strict host and WASM Clippy, cross-platform build/verify scripts, `SHA256SUMS.txt`, tag-driven bilingual releases, and non-destructive license regeneration.
+- docs(legal): 更新中英文 README、`NOTICE` 与 `ASSETS_LICENSES.md`，补充 Pumpkin `0.3.1` 兼容说明、个人兴趣/非恶意/按现状免责声明及完整截图归属说明 / Update bilingual READMEs, `NOTICE`, and `ASSETS_LICENSES.md` with Pumpkin `0.3.1` compatibility notes, personal/non-malicious/AS-IS disclaimers, and full screenshot attribution.
 
 ## v0.3+0.2.1 - 2026-10-31
 
