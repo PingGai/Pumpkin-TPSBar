@@ -1,3 +1,5 @@
+//! Player lifecycle event handlers for `BossBar` attachment, cleanup, and reattachment.
+
 use pumpkin_plugin_api::{
     Server,
     events::{
@@ -7,7 +9,7 @@ use pumpkin_plugin_api::{
 };
 
 use crate::runtime::{
-    SharedRuntime, join_player, player_entity_id, player_key, remove_bar_if_entity_matches,
+    SharedRuntime, handle_player_leave, join_player, player_entity_id, player_key,
     schedule_reattach,
 };
 
@@ -20,7 +22,7 @@ impl EventHandler<PlayerJoinEvent> for JoinHandler {
         let Ok(event) = event.get() else {
             return;
         };
-        // Pumpkin 中取消 PlayerJoinEvent 仅隐藏进服广播，玩家仍正常进入服务端。
+        // Cancelling PlayerJoinEvent in Pumpkin only suppresses the join message; the player still joins.
         join_player(&server, event.player, &self.runtime).await;
     }
 }
@@ -34,9 +36,7 @@ impl EventHandler<PlayerLeaveEvent> for LeaveHandler {
         let Ok(event) = event.get() else {
             return;
         };
-        let key = player_key(&event.player);
-        let entity_id = player_entity_id(&event.player);
-        remove_bar_if_entity_matches(&self.runtime, key, event.player, entity_id).await;
+        handle_player_leave(&self.runtime, event.player).await;
     }
 }
 

@@ -1,3 +1,5 @@
+//! Pure metric sanitization, `BossBar` progress math, and severity classification.
+
 use crate::config::{BarMetric, Config, MsptThresholds, PingThresholds, TpsThresholds};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,11 +33,11 @@ pub fn bar_progress(metric: BarMetric, tps: f64, mspt: f64, ping: u32, config: &
         BarMetric::Tps => (tps, config.target_tps),
         BarMetric::Ping => (f64::from(ping), config.bar.ping_full),
     };
-    if !value.is_finite() || !full.is_finite() || full <= 0.0 {
+    if !value.is_finite() || value <= 0.0 || !full.is_finite() || full <= 0.0 {
         return 0.0;
     }
     let clamped = (value / full).clamp(0.0, 1.0);
-    // BossBar 协议只接受 f32；值已限制在 [0, 1]，转换不会产生溢出。
+    // BossBar protocol expects f32 in [0.0, 1.0]; value is already clamped.
     #[allow(clippy::cast_possible_truncation)]
     let progress = clamped as f32;
     progress
@@ -120,6 +122,50 @@ mod tests {
         assert!(
             (bar_progress(BarMetric::Ping, 20.0, 0.0, 100, &config) - 0.5).abs() < f32::EPSILON
         );
+    }
+
+    #[test]
+    fn progress_normalizes_negative_zero_and_non_finite_values() {
+        let config = Config::default();
+        for mspt in [-0.0, -5.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let progress = bar_progress(BarMetric::Mspt, 20.0, mspt, 0, &config);
+            assert_eq!(progress.to_bits(), 0.0_f32.to_bits());
+            assert!(!progress.is_sign_negative());
+        }
+        let neg_zero_tps = bar_progress(BarMetric::Tps, -0.0, 0.0, 0, &config);
+        assert_eq!(neg_zero_tps.to_bits(), 0.0_f32.to_bits());
+
+        for bad_full in [0.0, -10.0, f64::NAN] {
+            let mut bad_cfg = Config::default();
+            bad_cfg.bar.mspt_full = bad_full;
+            let progress = bar_progress(BarMetric::Mspt, 20.0, 25.0, 0, &bad_cfg);
+            assert_eq!(progress.to_bits(), 0.0_f32.to_bits());
+        }
+    }
+
+    #[test]
+    fn severity_handles_edges_and_non_finite_or_extreme_values() {
+        let mspt = MsptThresholds::default();
+        assert_eq!(mspt_severity(0.0, mspt), Severity::Green);
+        assert_eq!(mspt_severity(49.999, mspt), Severity::Yellow);
+        assert_eq!(mspt_severity(79.999, mspt), Severity::Gold);
+        assert_eq!(mspt_severity(-1.0, mspt), Severity::Red);
+        assert_eq!(mspt_severity(f64::NAN, mspt), Severity::Red);
+        assert_eq!(mspt_severity(f64::INFINITY, mspt), Severity::Red);
+
+        let tps = TpsThresholds::default();
+        assert_eq!(tps_severity(0.0, tps), Severity::Red);
+        assert_eq!(tps_severity(16.999, tps), Severity::Gold);
+        assert_eq!(tps_severity(18.999, tps), Severity::Yellow);
+        assert_eq!(tps_severity(-1.0, tps), Severity::Red);
+        assert_eq!(tps_severity(f64::NAN, tps), Severity::Red);
+        assert_eq!(tps_severity(f64::INFINITY, tps), Severity::Red);
+
+        let ping = PingThresholds::default();
+        assert_eq!(ping_severity(0, ping), Severity::Green);
+        assert_eq!(ping_severity(120, ping), Severity::Yellow);
+        assert_eq!(ping_severity(200, ping), Severity::Gold);
+        assert_eq!(ping_severity(u32::MAX, ping), Severity::Red);
     }
 
     #[test]

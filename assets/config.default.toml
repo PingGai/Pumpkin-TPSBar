@@ -1,37 +1,41 @@
-# TPSBar 配置文件
-# 20 tick 在服务端维持 20 TPS 时约等于 1 秒。
+# TPSBar configuration
+
+# Do not change unless migrating to a newer schema.
 schema_version = 1
+# BossBar refresh interval in ticks (5-1200; 20 ticks = 1 second at 20 TPS).
 refresh_interval_ticks = 20
+# Target server TPS used as the display cap (1.0-100.0).
 target_tps = 20.0
-fallback_locale = "zh_cn"
+# Fallback locale for server logs and unrecognized clients (e.g. "en", "zh-Hans", "zh-Hant", "ja").
+fallback_locale = "en"
 
 [bar]
-# 没有个人选择时的血条进度指标：mspt、tps 或 ping。默认 MSPT。
-# /tpsbar by ... 只修改执行玩家的指标，单独保存在 state.json。
+# Default progress metric when a player has no personal override: "mspt", "tps", or "ping".
 metric = "mspt"
-# MSPT 达到此值时血条填满；默认 50mspt。
+# MSPT (ms) at which the bar fills to 100% when metric = "mspt".
 mspt_full = 50.0
-# Ping 达到此值时血条填满；仅在 metric = "ping" 时使用。
+# Ping (ms) at which the bar fills to 100% when metric = "ping".
 ping_full = 200.0
 
 [permission]
-# Pumpkin 权限等级：0 普通玩家、1 管理员助手、2 游戏管理员、3 管理员、4 所有者。
+# Minimum operator level (0-4) granted tpsbar:command and tpsbar:command.toggle by default.
+# 0 = normal, 1 = moderator, 2 = gamemaster, 3 = admin, 4 = owner.
 default_op_level = 3
 
 [thresholds.mspt]
-# [0, 35) 绿色；[35, 50) 黄色；[50, 80) 金色；[80, +∞) 红色。
+# MSPT thresholds in ms (strictly increasing): < green_below = green, < yellow_below = yellow, < gold_below = gold, else red.
 green_below = 35.0
 yellow_below = 50.0
 gold_below = 80.0
 
 [thresholds.tps]
-# [19, +∞) 绿色；[17, 19) 黄色；[12, 17) 金色；[0, 12) 红色。
+# TPS thresholds (strictly increasing, yellow_below <= target_tps): < red_below = red, < gold_below = gold, < yellow_below = yellow, else green.
 red_below = 12.0
 gold_below = 17.0
 yellow_below = 19.0
 
 [thresholds.ping]
-# [0, 60] 绿色；[61, 120] 黄色；[121, 200] 金色；[201, +∞) 红色。
+# Ping thresholds in ms (strictly increasing): <= green_at_most = green, <= yellow_at_most = yellow, <= gold_at_most = gold, else red.
 green_at_most = 60
 yellow_at_most = 120
 gold_at_most = 200

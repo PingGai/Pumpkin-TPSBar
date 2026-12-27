@@ -1,3 +1,6 @@
+//! `TPSBar` plugin entry point: metadata, permission tree, command registration,
+//! event wiring, and scheduler lifecycle.
+
 mod commands;
 mod config;
 mod display;
@@ -6,22 +9,24 @@ mod i18n;
 mod metrics;
 mod runtime;
 mod state;
+mod storage;
 
 use std::{mem, path::PathBuf, sync::Mutex};
 
 use pumpkin_plugin_api::{
     Context, Plugin, PluginMetadata,
     events::{EventPriority, unregister_event_handler},
-    permission::{Permission, PermissionDefault, PermissionLevel},
+    permission::{Permission, PermissionChild, PermissionDefault, PermissionLevel},
     permissions, scheduler,
 };
 
 use crate::{
     config::load_or_create,
     events::{ChangeWorldHandler, JoinHandler, LeaveHandler, RespawnHandler},
-    i18n::{Localizer, diagnostic},
+    i18n::{Language, diagnostic},
     runtime::{
-        PERMISSION_NODE, RuntimeState, SharedRuntime, lock, new_shared_runtime, refresh_all,
+        PERMISSION_ALL, PERMISSION_HELP, PERMISSION_INFO, PERMISSION_LANGUAGE, PERMISSION_TOGGLE,
+        PERMISSION_USE, SharedRuntime, lock, lock_unpoisoned, new_shared_runtime, refresh_all,
         shutdown,
     },
     state::StateStore,
@@ -52,7 +57,7 @@ impl Plugin for TpsBarPlugin {
             name: env!("CARGO_PKG_NAME").to_string(),
             version: BUILD_VERSION.to_string(),
             authors: vec!["PING".to_string()],
-            description: diagnostic("zh_cn", "plugin.description", &[]),
+            description: env!("CARGO_PKG_DESCRIPTION").to_string(),
             dependencies: vec![],
             permissions: vec![
                 permissions::FS_READ_DATA.to_string(),
@@ -62,60 +67,48 @@ impl Plugin for TpsBarPlugin {
     }
 
     async fn on_load(&self, context: Context) -> pumpkin_plugin_api::Result<()> {
+        i18n::ensure_loaded(Language::En)?;
+
         let data_folder = PathBuf::from(context.get_data_folder());
         let loaded_config = load_or_create(&data_folder)?;
+        let fallback_language = loaded_config.config.fallback_language();
+        i18n::ensure_loaded(fallback_language)?;
+
         if let Some(warning) = &loaded_config.warning {
-            tracing::warn!(%warning);
+            tracing::warn!("{warning}");
         }
         tracing::info!(
             path = %loaded_config.path.display(),
             "{}",
-            diagnostic(&loaded_config.config.fallback_locale, "config.loaded", &[])
+            diagnostic(fallback_language, "config.loaded", &[])
         );
 
-        let localizer = Localizer::load()?;
-        let state_store =
-            StateStore::new(&data_folder).with_locale(&loaded_config.config.fallback_locale);
+        let state_store = StateStore::new(&data_folder).with_language(fallback_language);
         let loaded_state = state_store.load()?;
         if let Some(warning) = &loaded_state.warning {
-            tracing::warn!(%warning);
+            tracing::warn!("{warning}");
         }
-        let state_dirty = loaded_state.warning.is_some();
+        let needs_recovery_flush = loaded_state.warning.is_some();
 
         let refresh_interval_ticks = loaded_config.config.refresh_interval_ticks;
-        let permission_level = permission_level(loaded_config.config.permission.default_op_level);
-        let permission_description = localizer.message(
-            &loaded_config.config.fallback_locale,
-            &loaded_config.config.fallback_locale,
-            "diagnostic.permission.description",
-            &[],
-        );
-        context.register_permission(&Permission {
-            node: PERMISSION_NODE.to_string(),
-            description: permission_description,
-            default: PermissionDefault::Op(permission_level),
-            children: vec![],
-        })?;
+        let op_level = permission_level(loaded_config.config.permission.default_op_level);
+        register_permissions(&context, fallback_language, op_level)?;
 
-        *lock(&self.runtime) = RuntimeState::initialized(
+        lock(&self.runtime).activate(
             loaded_config.config,
-            localizer,
             loaded_state.state,
             state_store,
-            state_dirty,
+            needs_recovery_flush,
         );
 
         context
             .register_command(
                 commands::build(self.runtime.clone()),
-                PERMISSION_NODE.to_string(),
+                PERMISSION_USE.to_string(),
             )
             .await;
 
-        *self
-            .event_handler_ids
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) =
+        *lock_unpoisoned(&self.event_handler_ids) =
             register_event_handlers(&context, &self.runtime);
 
         let runtime = self.runtime.clone();
@@ -126,51 +119,77 @@ impl Plugin for TpsBarPlugin {
                     refresh_all(&server, &runtime).await;
                 }
             });
-        *self
-            .refresh_task_id
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(refresh_task_id);
+        *lock_unpoisoned(&self.refresh_task_id) = Some(refresh_task_id);
 
-        let fallback_locale = lock(&self.runtime).config.fallback_locale.clone();
         tracing::info!(
             version = BUILD_VERSION,
             refresh_interval_ticks,
-            permission = PERMISSION_NODE,
+            root_permission = PERMISSION_USE,
+            toggle_permission = PERMISSION_TOGGLE,
             "{}",
-            diagnostic(&fallback_locale, "plugin.loaded", &[])
+            diagnostic(fallback_language, "plugin.loaded", &[])
         );
         Ok(())
     }
 
     async fn on_unload(&self, _context: Context) -> pumpkin_plugin_api::Result<()> {
-        let task_id = self
-            .refresh_task_id
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take();
-        if let Some(task_id) = task_id {
+        if let Some(task_id) = lock_unpoisoned(&self.refresh_task_id).take() {
             scheduler::cancel_task(task_id);
         }
-        let handler_ids = mem::take(
-            &mut *self
-                .event_handler_ids
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner),
-        );
+        let handler_ids = mem::take(&mut *lock_unpoisoned(&self.event_handler_ids));
         for handler_id in handler_ids {
             let _ = unregister_event_handler(handler_id);
         }
 
-        let (was_initialized, fallback_locale) = {
-            let state = lock(&self.runtime);
-            (state.is_initialized(), state.config.fallback_locale.clone())
-        };
-        let result = shutdown(&self.runtime).await;
-        if was_initialized {
-            tracing::info!("{}", diagnostic(&fallback_locale, "plugin.unloaded", &[]));
+        let (was_running, fallback_language, result) = shutdown(&self.runtime).await;
+        if was_running {
+            tracing::info!("{}", diagnostic(fallback_language, "plugin.unloaded", &[]));
         }
         result
     }
+}
+
+fn register_permissions(
+    context: &Context,
+    language: Language,
+    op_level: PermissionLevel,
+) -> pumpkin_plugin_api::Result<()> {
+    let leaves = [
+        (PERMISSION_USE, "permission.use", PermissionDefault::Allow),
+        (PERMISSION_INFO, "permission.info", PermissionDefault::Allow),
+        (PERMISSION_HELP, "permission.help", PermissionDefault::Allow),
+        (
+            PERMISSION_LANGUAGE,
+            "permission.language",
+            PermissionDefault::Allow,
+        ),
+        (
+            PERMISSION_TOGGLE,
+            "permission.toggle",
+            PermissionDefault::Op(op_level),
+        ),
+    ];
+    let children = leaves
+        .iter()
+        .map(|(node, _, _)| PermissionChild {
+            node: (*node).to_string(),
+            value: true,
+        })
+        .collect();
+    for (node, desc_key, default) in leaves {
+        context.register_permission(&Permission {
+            node: node.to_string(),
+            description: diagnostic(language, desc_key, &[]),
+            default,
+            children: vec![],
+        })?;
+    }
+    context.register_permission(&Permission {
+        node: PERMISSION_ALL.to_string(),
+        description: diagnostic(language, "permission.all", &[]),
+        default: PermissionDefault::Op(op_level),
+        children,
+    })
 }
 
 fn register_event_handlers(context: &Context, runtime: &SharedRuntime) -> Vec<u32> {
