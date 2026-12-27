@@ -1,17 +1,17 @@
 TPSBar
 Copyright 2025-2026 PING
 
-本项目根据 Apache License 2.0 开源。完整条款见 LICENSE。
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+本项目依 Apache License 2.0 开源（完整条款见 LICENSE）。
 
-第三方软件的归属、许可证摘要与许可证正文分别见：
-
+Third-party dependency summaries and archived license texts / 第三方软件声明与许可证正文:
 - THIRD-PARTY-NOTICES.md
 - LICENSES/
 
-界面布局参考 Purpur 的 TPSBar 使用习惯。
+Project screenshot assets/screenshots/tpsbar-example.png was created by PING and
+is distributed under the Apache License 2.0. The HUD layout is inspired by
+Purpur's TPSBar.
 
-免责声明 / Disclaimer:
-
-本项目是作者出于个人兴趣与自用目的开发的开源项目，旨在提供只读的性能监控 BossBar。本插件不包含任何恶意或破坏性行为，仅申请插件私有数据目录所需的最小权限（fs.read.data、fs.write.data），不发起网络请求，不修改世界、玩家存档或其他插件状态。本软件按“现状”（"AS IS"）依据 Apache License 2.0 提供，不提供任何明示或暗示的担保、持续维护承诺或适用性保证；因使用或无法使用本软件而产生的任何风险或损失，作者及贡献者概不负责。本项目是第三方 Pumpkin 插件，与 PumpkinMC 官方组织无隶属、赞助或背书关系。
-
-This project is a personal, hobby open-source plugin created for personal use to provide a read-only performance BossBar HUD. It is non-malicious and non-destructive, requests only the minimal private data-directory permissions (fs.read.data, fs.write.data), makes zero network requests, and does not modify worlds, player data, or other plugins. This software is provided "AS IS" under the Apache License 2.0, without warranties of any kind, maintenance guarantees, or liability for any damages arising from its use. This is a third-party Pumpkin plugin and is not affiliated with, sponsored by, or endorsed by PumpkinMC.
+TPSBar is an independent third-party plugin unaffiliated with PumpkinMC or
+Mojang AB. It is provided "AS IS" under the Apache License 2.0 without warranty
+of any kind.

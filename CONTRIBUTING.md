@@ -22,8 +22,9 @@ rustup run 1.100.1 cargo fmt --all -- --check
 rustup run 1.100.1 cargo test --locked --target x86_64-pc-windows-msvc
 rustup run 1.100.1 cargo clippy --locked --target x86_64-pc-windows-msvc --all-targets -- -D warnings
 rustup run 1.100.1 cargo clippy --locked --target wasm32-wasip3 --all-targets -- -D warnings
+.\build\verify.ps1 -SkipArtifacts
 ```
 
-Linux 使用 `x86_64-unknown-linux-gnu` 主机目标。发布构建使用 `build/build.ps1 -Release`，并先运行 `scripts/update-licenses.ps1` 同步锁定依赖的许可证。普通构建不带 `-Release`，输出带时间戳的开发版。
+Linux 使用 `x86_64-unknown-linux-gnu` 主机目标。更新 `Cargo.lock` 后先运行 `.\scripts\update-licenses.ps1` 同步第三方许可证归档；普通开发构建运行 `.\build\build.ps1`（输出至 `publish/`），正式发布构建运行 `.\build\build.ps1 -Release -OutputDirectory <out-dir>` 并使用 `.\build\verify.ps1 -ArtifactDirectory <out-dir>` 校验产物与 `SHA256SUMS.txt`。
 
-On Linux, use the `x86_64-unknown-linux-gnu` host target. Run `scripts/update-licenses.ps1` before release builds, then `build/build.ps1 -Release`. Omit `-Release` for timestamped development builds.
+On Linux, use the `x86_64-unknown-linux-gnu` host target. After updating `Cargo.lock`, run `.\scripts\update-licenses.ps1` to refresh third-party license notices. Run `.\build\build.ps1` for a timestamped development build (in `publish/`), or `.\build\build.ps1 -Release -OutputDirectory <out-dir>` followed by `.\build\verify.ps1 -ArtifactDirectory <out-dir>` for release builds and `SHA256SUMS.txt` verification.

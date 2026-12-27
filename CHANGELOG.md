@@ -1,5 +1,15 @@
 # 更新记录
 
+## v0.5+0.3.0 - 2026-12-27
+
+- feat(compat): 基于 Pumpkin `0.3.0+26.4-26.70`（`pumpkin:plugin@0.2.0`、WASIp3）构建通用版本，同时兼容 Pumpkin `0.3.0` 与 `0.3.1+` / Build against Pumpkin `0.3.0+26.4-26.70` (`pumpkin:plugin@0.2.0`, WASIp3) as one universal binary compatible with both Pumpkin `0.3.0` and `0.3.1+`.
+- feat(i18n): 内置 20 种标准 IETF BCP 47 语言并自动识别 Java/Bedrock 客户端语言，新增 `/tpsbar language [code|auto]` 个人语言切换与 Tab 补全 / Add 20 standard IETF BCP 47 languages with automatic Java/Bedrock client detection and `/tpsbar language [code|auto]` with tab completion.
+- feat(commands): 新增按权限动态显示的 `/tpsbar help`（含 MSPT 颜色图例）和逐句节奏输出的 `/tpsbar info` 作者说明，并改用干净的错误提示格式 / Add permission-aware `/tpsbar help` with an MSPT color legend, paced `/tpsbar info` author note, and cleaner command error output.
+- feat(permissions): 细化权限树：`tpsbar:command.use`、`help`、`info`、`language` 默认对所有玩家开放，`tpsbar:command.toggle` 维持默认 OP 3，并新增总权限节点 `tpsbar:command` / Split permissions into `tpsbar:command.use`, `help`, `info`, and `language` (allow by default), keep `tpsbar:command.toggle` at OP 3, and add the `tpsbar:command` umbrella node.
+- refactor(config): 按 Pumpkin 官方风格重写默认配置文件，默认回退语言改为 `en`（仍兼容旧版 `zh_cn`/`en_us`），未知配置项会告警回退，并为状态保存补齐大小保护 / Adopt Pumpkin-style config formatting with `en` as default fallback locale (preserving legacy `zh_cn`/`en_us` compatibility), warn on unknown config keys, and guard state saves against oversized files.
+- build(release): 精简依赖并启用路径重映射去除构建机本地路径，拆分重构运行时模块 / Trim dependencies, strip local host paths from release WASM builds via path remapping, and split runtime modules.
+- docs(repo): 清理冗余截图与遗留元数据文件，精简双语 README、`NOTICE` 及自动发布说明模板 / Remove unused screenshots and legacy metadata files, and streamline the bilingual READMEs, `NOTICE`, and release notes template.
+
 ## v0.4+0.3.1 - 2026-12-27
 
 - feat(compat): 适配 Pumpkin `0.3.1+26.4.1-26.70`（`pumpkin:plugin@0.2.1` 异步 WIT 与 `wasm32-wasip3`），更新生命周期、命令、事件、定时任务与 BossBar 异步调用，并将发布线升至 `0.4`、工具链升至 Rust `1.100.1` / Adapt to Pumpkin `0.3.1+26.4.1-26.70` (`pumpkin:plugin@0.2.1` async WIT and `wasm32-wasip3`), bump the release line to `0.4`, and upgrade the toolchain to Rust `1.100.1`.
