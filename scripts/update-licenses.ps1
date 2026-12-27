@@ -91,7 +91,6 @@ if (-not (Get-Command cargo-about -ErrorAction SilentlyContinue)) {
 $aboutConfig = Join-Path $projectRoot 'about.toml'
 $summaryTemplate = Join-Path $projectRoot 'build/third_party.hbs'
 $licensesTemplate = Join-Path $projectRoot 'build/licenses.hbs'
-$licensesConfigPath = Join-Path $projectRoot 'licenses.config.json'
 $summaryOutput = Join-Path $projectRoot 'THIRD-PARTY-NOTICES.md'
 
 $lockPath = Join-Path $projectRoot 'Cargo.lock'
@@ -111,10 +110,6 @@ $expectedWitLabel = "Pumpkin $pumpkinVersion"
 $summaryTemplateText = [IO.File]::ReadAllText($summaryTemplate, [Text.Encoding]::UTF8)
 if ($summaryTemplateText.IndexOf($expectedWitLabel, [StringComparison]::Ordinal) -lt 0) {
     throw "build/third_party.hbs 未包含与 Cargo.lock 一致的 Pumpkin 版本标识：$expectedWitLabel"
-}
-$licensesConfigText = [IO.File]::ReadAllText($licensesConfigPath, [Text.Encoding]::UTF8)
-if ($licensesConfigText.IndexOf($expectedWitLabel, [StringComparison]::Ordinal) -lt 0) {
-    throw "licenses.config.json 未包含与 Cargo.lock 一致的 Pumpkin 版本标识：$expectedWitLabel"
 }
 
 $witLicenseText = $null

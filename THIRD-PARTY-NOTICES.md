@@ -6,13 +6,13 @@
 
 ## 构建时 WIT
 
-- `Pumpkin Plugin WIT 0.2 (Pumpkin 0.3.1+26.4.1-26.70)`：`MIT OR Apache-2.0`，本项目选择 Apache-2.0；正文归档为 `LICENSES/Pumpkin-plugin-WIT-Apache-2.0.txt`。
+- `Pumpkin Plugin WIT 0.2 (Pumpkin 0.3.0+26.4-26.70)`：`MIT OR Apache-2.0`，本项目选择 Apache-2.0；正文归档为 `LICENSES/Pumpkin-plugin-WIT-Apache-2.0.txt`。
 
 WIT 由 `pumpkin-plugin-api` 的绑定宏在构建时读取，不会作为独立 Cargo 包出现在依赖图中，因此由生成脚本单独归档。
 
 ## 许可证概览
 - Apache License 2.0：43 个依赖
-- MIT License：9 个依赖
+- MIT License：8 个依赖
 - Unicode License v3：1 个依赖
 - zlib License：1 个依赖
 
@@ -22,6 +22,8 @@ WIT 由 `pumpkin-plugin-api` 的绑定宏在构建时读取，不会作为独立
 
 使用此许可证的依赖：
 - `serde_spanned 1.1.3` — https://github.com/toml-rs/toml
+- `toml 1.2.3+spec-1.1.0` — https://github.com/toml-rs/toml
+- `toml_datetime 1.1.3+spec-1.1.0` — https://github.com/toml-rs/toml
 - `toml_parser 1.1.7+spec-1.1.0` — https://github.com/toml-rs/toml
 
 ```text
@@ -234,8 +236,6 @@ WIT 由 `pumpkin-plugin-api` 的绑定宏在构建时读取，不会作为独立
 
 使用此许可证的依赖：
 - `cobs 0.3.0` — https://github.com/jamesmunns/cobs.rs
-- `toml 0.9.12+spec-1.1.0` — https://github.com/toml-rs/toml
-- `toml_datetime 0.7.5+spec-1.1.0` — https://github.com/toml-rs/toml
 
 ```text
                                  Apache License
@@ -677,7 +677,7 @@ limitations under the License.
 ### Apache License 2.0（Apache-2.0）
 
 使用此许可证的依赖：
-- `pumpkin-plugin-api 0.3.1+26.4.1-26.70`
+- `pumpkin-plugin-api 0.3.0+26.4-26.70`
 - `anyhow 1.0.105` — https://github.com/dtolnay/anyhow
 - `itoa 1.0.19` — https://github.com/dtolnay/itoa
 - `pin-project-lite 0.2.19` — https://github.com/taiki-e/pin-project-lite
@@ -877,7 +877,6 @@ DEALINGS IN THE SOFTWARE.
 ### MIT License（MIT）
 
 使用此许可证的依赖：
-- `winnow 0.7.15` — https://github.com/winnow-rs/winnow
 - `winnow 1.0.5` — https://github.com/winnow-rs/winnow
 
 ```text

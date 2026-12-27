@@ -1,6 +1,6 @@
 [package]
 name = "tpsbar"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2024"
 rust-version = "1.100"
 authors = ["PING"]
@@ -16,15 +16,15 @@ crate-type = ["cdylib"]
 [profile.release]
 codegen-units = 1
 lto = true
-opt-level = "s"
+opt-level = "z"
 panic = "abort"
 strip = "symbols"
 
 [dependencies]
-pumpkin-plugin-api = { version = "0.3.1", git = "https://github.com/Pumpkin-MC/Pumpkin.git", rev = "07c5eb107981e8d8128d55bffa96ed9d1b480b6d", package = "pumpkin-plugin-api" }
+pumpkin-plugin-api = { version = "0.3.0", git = "https://github.com/Pumpkin-MC/Pumpkin.git", rev = "6f6321a824462476d958f854b29c11bf005e6993", package = "pumpkin-plugin-api" }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-toml = { version = "0.9", default-features = false, features = ["parse", "serde", "std"] }
+toml = { version = "1.2", default-features = false, features = ["parse", "serde"] }
 tracing = "0.1"
 
 [lints.rust]
