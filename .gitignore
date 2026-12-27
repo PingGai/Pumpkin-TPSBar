@@ -1,32 +1,16 @@
-# Rust build output and local plugin binaries
+# Rust build output and compiled plugin binaries
 /target/
-
-# Local Pumpkin server archive (world data, keys and executable)
-/archive/
-/*.wasm
+/publish/
 *.wasm
 
-# IDE and Codex local state
-/.idea/
-/.vscode/
-/.codex/
-
-# Local workflow, profiling and release output
-/openspec/
-/docs/
-/MySpec/
-/Spec/
-/spec/
-/TEMP/
-/publish/
+# Build scratch and profiling outputs
 /build/profiling/
 /build/cache/
-/build/tmp/
 /build/*.log
 /build/*.tmp
 /build/*.cache
 
-# Local runtime data and logs
+# Local server runtime data and logs
 /data/
 /logs/
 /plugins/
@@ -36,7 +20,11 @@
 *.previous
 *.bak
 
-# Secrets and environment overrides
+# Editor and IDE settings
+/.idea/
+/.vscode/
+
+# Secrets and local environment overrides
 .env
 .env.*
 

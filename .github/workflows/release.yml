@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag to verify/publish (e.g. v0.4+0.3.1). Leave empty for dry-run on the selected ref.'
+        description: 'Release tag to verify/publish (e.g. v0.5+0.3.0). Leave empty for dry-run on the selected ref.'
         required: false
         type: string
         default: ''
@@ -76,7 +76,7 @@ jobs:
 
             if [ "$DRY_RUN" = "false" ]; then
               if [ -z "$TAG" ]; then
-                echo "Publishing via workflow_dispatch requires specifying a release tag (e.g. v0.4+0.3.1)." >&2
+                echo "Publishing via workflow_dispatch requires specifying a release tag (e.g. v0.5+0.3.0)." >&2
                 exit 1
               fi
               SHOULD_PUBLISH="true"
@@ -280,12 +280,23 @@ jobs:
               zh_changes = "\n".join(zh_bullets)
               en_changes = "\n".join(en_bullets)
 
+              if pumpkin_semver == "0.3.0":
+                  zh_target_note = f"面向 [PumpkinMC](https://pumpkinmc.org/) `0.3.0+`（基于 `{pumpkin_full}` 构建，已在 `0.3.0` 与 `0.3.1` 实测通过）。"
+                  zh_compat_line = f"- 跨平台支持 [PumpkinMC](https://pumpkinmc.org/) `0.3.0+`（`pumpkin:plugin@0.2.0` / WASIp3，已实测 `0.3.0` 与 `0.3.1`；旧版 `0.2.1–0.2.2` 请继续使用 `v0.3+0.2.1`）。"
+                  en_target_note = f"targets [PumpkinMC](https://pumpkinmc.org/) `0.3.0+` (built against `{pumpkin_full}`, verified on `0.3.0` and `0.3.1`)."
+                  en_compat_line = f"- Cross-platform support for [PumpkinMC](https://pumpkinmc.org/) `0.3.0+` (`pumpkin:plugin@0.2.0` / WASIp3, verified on `0.3.0` and `0.3.1`; legacy `0.2.1–0.2.2` servers should use `v0.3+0.2.1`)."
+              else:
+                  zh_target_note = f"面向 [PumpkinMC](https://pumpkinmc.org/) `{pumpkin_semver}+`（构建基线：`{pumpkin_full}`）。"
+                  zh_compat_line = f"- 跨平台支持 [PumpkinMC](https://pumpkinmc.org/) `{pumpkin_semver}+`（构建基线：`{pumpkin_full}`）。"
+                  en_target_note = f"targets [PumpkinMC](https://pumpkinmc.org/) `{pumpkin_semver}+` (built against `{pumpkin_full}`)."
+                  en_compat_line = f"- Cross-platform support for [PumpkinMC](https://pumpkinmc.org/) `{pumpkin_semver}+` (built against `{pumpkin_full}`)."
+
               notes = "\n".join([
                   f"# TPSBar {version}",
                   "",
                   "# 简体中文",
                   "",
-                  f"TPSBar `{version}` 是面向 [PumpkinMC](https://pumpkinmc.org/) `{pumpkin_semver}`（`{pumpkin_full}`）的轻量级 TPS / MSPT / Ping BossBar 插件发布版本。",
+                  f"TPSBar `{version}` {zh_target_note}",
                   "",
                   "## 更新",
                   "",
@@ -293,16 +304,11 @@ jobs:
                   "",
                   "## 兼容性",
                   "",
-                  f"- [PumpkinMC](https://pumpkinmc.org/) 跨平台支持，支持的 Pumpkin 版本为 `{pumpkin_semver}`（锁定构建基线：`{pumpkin_full}`）。",
+                  zh_compat_line,
                   "",
                   "## 安装与升级",
                   "",
-                  f"停服并备份插件私有数据目录，用 `tpsbar-{version}.wasm` 替换旧版本插件，确保插件目录中仅保留一个 TPSBar 版本。`tpsbar-{version}.zip` 包含相同的 WASM 文件及完整许可证文档。首次加载或更新 `.wasm` 后，请在服务端控制台按提示确认 `fs.read.data` 和 `fs.write.data` 插件私有目录权限。",
-                  "",
-                  "## 安全、验证与免责声明",
-                  "",
-                  "- 本版本已通过 GitHub Actions 格式检查、主机单元测试、主机与 WASM 严格 Clippy、第三方许可证一致性检查及 ZIP/SHA-256 产物校验。",
-                  "- **个人爱好与免责声明**：本项目为作者个人爱好开发的免费开源插件，无恶意代码、无破坏性行为，仅请求插件私有数据目录读写权限，不访问网络、不修改世界或干扰其他插件；按 Apache License 2.0“按原样（AS IS）”提供，不附带任何明示或暗示担保，作者不承担维护义务或使用责任，与 PumpkinMC 官方无隶属关系。完整第三方许可证随 ZIP 提供。",
+                  f"停服并备份插件私有数据目录，用 `tpsbar-{version}.wasm` 替换旧文件（插件目录中仅保留一个 TPSBar）。`tpsbar-{version}.zip` 包含同一份 WASM 与完整第三方许可证。首次加载或更新 `.wasm` 后，按控制台提示批准 `fs.read.data` 和 `fs.write.data` 即可。",
                   "",
                   "## 校验和（SHA-256）",
                   "",
@@ -310,13 +316,13 @@ jobs:
                   sums_text,
                   "```",
                   "",
+                  "> 个人兴趣开源插件，由 LLM 在 PING 监督下编写；只读状态显示、不联网、不改存档，依 Apache-2.0 按现状（AS IS）提供，与 PumpkinMC 官方无关。",
+                  "",
                   "---",
                   "",
                   "# English",
                   "",
-                  f"**TPSBar `{version}`**",
-                  "",
-                  f"TPSBar `{version}` is a lightweight TPS / MSPT / Ping BossBar plugin release for [PumpkinMC](https://pumpkinmc.org/) `{pumpkin_semver}` (`{pumpkin_full}`).",
+                  f"TPSBar `{version}` {en_target_note}",
                   "",
                   "## Changes",
                   "",
@@ -324,22 +330,19 @@ jobs:
                   "",
                   "## Compatibility",
                   "",
-                  f"- Cross-platform support through [PumpkinMC](https://pumpkinmc.org/). Supported Pumpkin version: `{pumpkin_semver}` (locked build baseline: `{pumpkin_full}`).",
+                  en_compat_line,
                   "",
                   "## Installation and upgrade",
                   "",
-                  f"Stop the server, back up the private plugin data directory, and replace the old plugin with `tpsbar-{version}.wasm` (keep only one TPSBar version in the plugin directory). `tpsbar-{version}.zip` contains the identical WASM binary and full license notices. On first load or after updating the `.wasm` file, approve the `fs.read.data` and `fs.write.data` private data-directory permissions in the server console.",
-                  "",
-                  "## Safety, verification, and disclaimer",
-                  "",
-                  "- Verified by GitHub Actions: `cargo fmt`, host unit tests, strict Clippy on both host and WASM targets, third-party license consistency checks, and ZIP/SHA-256 artifact verification.",
-                  "- **Hobby project & disclaimer**: This is a personal hobby open-source project, non-malicious and non-destructive, requesting only private plugin data-directory read/write permissions with zero network access, world modification, or interference with other plugins. Provided \"AS IS\" under Apache License 2.0 without warranty, maintenance guarantee, or liability, and unaffiliated with PumpkinMC. Full third-party license notices are included in the ZIP.",
+                  f"Stop the server, back up the plugin data directory, and replace the old binary with `tpsbar-{version}.wasm` (keep only one TPSBar binary in the plugin directory). `tpsbar-{version}.zip` bundles the same WASM binary and full third-party license notices. On first load or after replacing the `.wasm`, approve `fs.read.data` and `fs.write.data` in the console.",
                   "",
                   "## Checksums (SHA-256)",
                   "",
                   "```text",
                   sums_text,
                   "```",
+                  "",
+                  "> Personal hobby plugin written by LLMs under PING's supervision — read-only HUD, no network access, no world edits, provided \"AS IS\" under Apache-2.0, unaffiliated with PumpkinMC.",
                   "",
               ])
 

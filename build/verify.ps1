@@ -39,6 +39,47 @@ function Get-FileSha256Hex {
     }
 }
 
+function Test-WasmContainsLocalPath {
+    param(
+        [Parameter(Mandatory)]
+        [string]$WasmLatin1,
+        [Parameter(Mandatory)]
+        [Text.Encoding]$Latin1,
+        [string]$SourcePath
+    )
+
+    if ([string]::IsNullOrWhiteSpace($SourcePath)) {
+        return $false
+    }
+    $normalized = [IO.Path]::GetFullPath($SourcePath).TrimEnd('\', '/')
+    if ($normalized.Length -lt 4 -or $normalized -ceq '/src' -or $normalized -ceq '/cargo') {
+        return $false
+    }
+
+    $utf8Bytes = [Text.Encoding]::UTF8.GetBytes($normalized)
+    if ($normalized -match '^[A-Za-z]:') {
+        $sb = [Text.StringBuilder]::new($utf8Bytes.Length * 4)
+        foreach ($byte in $utf8Bytes) {
+            if (($byte -ge 0x41 -and $byte -le 0x5A) -or ($byte -ge 0x61 -and $byte -le 0x7A)) {
+                $upper = [char]($byte -band 0xDF)
+                $lower = [char]($byte -bor 0x20)
+                [void]$sb.Append('[').Append($upper).Append($lower).Append(']')
+            } elseif ($byte -eq 0x5C -or $byte -eq 0x2F) {
+                [void]$sb.Append('[\\/]')
+            } elseif (($byte -ge 0x30 -and $byte -le 0x39) -or $byte -eq 0x2D -or $byte -eq 0x5F) {
+                [void]$sb.Append([char]$byte)
+            } else {
+                [void]$sb.AppendFormat('\x{0:X2}', $byte)
+            }
+        }
+        $regex = [regex]::new($sb.ToString(), [Text.RegularExpressions.RegexOptions]::CultureInvariant)
+        return $regex.IsMatch($WasmLatin1)
+    }
+
+    $needle = $Latin1.GetString($utf8Bytes)
+    return ($WasmLatin1.IndexOf($needle, [StringComparison]::Ordinal) -ge 0)
+}
+
 $projectRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 
 # 1. 校验版本、工具链与 Cargo.lock 一致性
@@ -213,6 +254,32 @@ try {
     $magicStream.Dispose()
 }
 
+# 校验构建产物未残留本机绝对路径（项目目录与 Cargo 目录）。
+$cargoHome = if (-not [string]::IsNullOrWhiteSpace($env:CARGO_HOME)) {
+    $env:CARGO_HOME
+} else {
+    $userHome = [Environment]::GetFolderPath('UserProfile')
+    if ([string]::IsNullOrWhiteSpace($userHome)) {
+        $userHome = $HOME
+    }
+    if ([string]::IsNullOrWhiteSpace($userHome)) {
+        $null
+    } else {
+        Join-Path $userHome '.cargo'
+    }
+}
+$pathChecks = @(
+    @{ Label = 'projectRoot'; Path = $projectRoot }
+    @{ Label = 'cargoHome'; Path = $cargoHome }
+)
+$latin1 = [Text.Encoding]::GetEncoding(28591)
+$wasmRaw = $latin1.GetString([IO.File]::ReadAllBytes($wasmFile.FullName))
+foreach ($check in $pathChecks) {
+    if (Test-WasmContainsLocalPath -WasmLatin1 $wasmRaw -Latin1 $latin1 -SourcePath $check.Path) {
+        throw "WASM 产物残留本机路径（$($check.Label)）：$($wasmFile.FullName)"
+    }
+}
+
 if ($zipFile.Length -le 0) {
     throw "ZIP 分发包为空：$($zipFile.FullName)"
 }
@@ -316,6 +383,6 @@ foreach ($record in $checksumRecords) {
 }
 
 Write-Host "产物校验通过：version=$builtVersion"
-Write-Host "  $($wasmFile.Name) ($($wasmFile.Length) B) SHA256=$wasmSha256"
+Write-Host "  $($wasmFile.Name) ($($wasmFile.Length) B, local paths stripped) SHA256=$wasmSha256"
 Write-Host "  $($zipFile.Name) ($($zipFile.Length) B, $($expectedZipSources.Count) entries) SHA256=$zipSha256"
 Write-Host "  SHA256SUMS.txt verified ($($sumLines.Count) entries)"

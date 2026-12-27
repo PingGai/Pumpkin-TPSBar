@@ -8,6 +8,41 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
+function Get-RemapPathPrefixes {
+    param(
+        [Parameter(Mandatory)]
+        [string]$SourcePath,
+        [Parameter(Mandatory)]
+        [string]$TargetPrefix
+    )
+
+    if ([string]::IsNullOrWhiteSpace($SourcePath)) {
+        return @()
+    }
+    $normalized = [IO.Path]::GetFullPath($SourcePath).TrimEnd('\', '/')
+    if ([string]::IsNullOrEmpty($normalized)) {
+        return @()
+    }
+
+    $candidates = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    [void]$candidates.Add($normalized)
+    if ($normalized -match '^[A-Za-z]:') {
+        $drive = $normalized.Substring(0, 1)
+        $rest = $normalized.Substring(1)
+        [void]$candidates.Add($drive.ToUpperInvariant() + $rest)
+        [void]$candidates.Add($drive.ToLowerInvariant() + $rest)
+    }
+    foreach ($slashVariant in @($candidates | ForEach-Object { $_.Replace('\', '/') })) {
+        [void]$candidates.Add($slashVariant)
+    }
+
+    $result = [Collections.Generic.List[string]]::new()
+    foreach ($prefix in $candidates) {
+        [void]$result.Add("--remap-path-prefix=$prefix=$TargetPrefix")
+    }
+    return $result.ToArray()
+}
+
 $projectRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $versionPath = Join-Path $projectRoot 'build/version.txt'
 $manifestPath = Join-Path $projectRoot 'Cargo.toml'
@@ -113,8 +148,53 @@ if ($licenseFiles.Length -eq 0) {
 }
 [Array]::Sort($licenseFiles, [StringComparer]::Ordinal)
 
+$cargoHome = if (-not [string]::IsNullOrWhiteSpace($env:CARGO_HOME)) {
+    $env:CARGO_HOME
+} else {
+    $userHome = [Environment]::GetFolderPath('UserProfile')
+    if ([string]::IsNullOrWhiteSpace($userHome)) {
+        $userHome = $HOME
+    }
+    if ([string]::IsNullOrWhiteSpace($userHome)) {
+        $null
+    } else {
+        Join-Path $userHome '.cargo'
+    }
+}
+
+$unitSeparator = [string][char]0x1F
+$hadEncodedRustflags = Test-Path -LiteralPath 'Env:CARGO_ENCODED_RUSTFLAGS'
+$previousEncodedRustflags = $env:CARGO_ENCODED_RUSTFLAGS
+$rustflags = [Collections.Generic.List[string]]::new()
+if ($hadEncodedRustflags) {
+    if (-not [string]::IsNullOrEmpty($previousEncodedRustflags)) {
+        foreach ($flag in $previousEncodedRustflags.Split([char[]]@([char]0x1F))) {
+            if (-not [string]::IsNullOrEmpty($flag)) {
+                [void]$rustflags.Add($flag)
+            }
+        }
+    }
+} elseif (-not [string]::IsNullOrWhiteSpace($env:RUSTFLAGS)) {
+    foreach ($flag in ($env:RUSTFLAGS.Trim() -split '\s+')) {
+        if (-not [string]::IsNullOrEmpty($flag)) {
+            [void]$rustflags.Add($flag)
+        }
+    }
+}
+
+foreach ($flag in (Get-RemapPathPrefixes -SourcePath $projectRoot -TargetPrefix '/src')) {
+    [void]$rustflags.Add($flag)
+}
+if (-not [string]::IsNullOrWhiteSpace($cargoHome)) {
+    foreach ($flag in (Get-RemapPathPrefixes -SourcePath $cargoHome -TargetPrefix '/cargo')) {
+        [void]$rustflags.Add($flag)
+    }
+}
+
+$hadBuildVersion = Test-Path -LiteralPath 'Env:TPSBAR_BUILD_VERSION'
 $previousBuildVersion = $env:TPSBAR_BUILD_VERSION
 $env:TPSBAR_BUILD_VERSION = if ($Release) { "$releaseLine.0+$pumpkinSemver" } else { $artifactVersion }
+$env:CARGO_ENCODED_RUSTFLAGS = $rustflags -join $unitSeparator
 Push-Location -LiteralPath $projectRoot
 try {
     & rustup run $toolchain cargo build --locked --release --target $wasmTarget
@@ -123,7 +203,16 @@ try {
     }
 } finally {
     Pop-Location
-    $env:TPSBAR_BUILD_VERSION = $previousBuildVersion
+    if ($hadBuildVersion) {
+        $env:TPSBAR_BUILD_VERSION = $previousBuildVersion
+    } else {
+        Remove-Item -LiteralPath 'Env:TPSBAR_BUILD_VERSION' -ErrorAction SilentlyContinue
+    }
+    if ($hadEncodedRustflags) {
+        $env:CARGO_ENCODED_RUSTFLAGS = $previousEncodedRustflags
+    } else {
+        Remove-Item -LiteralPath 'Env:CARGO_ENCODED_RUSTFLAGS' -ErrorAction SilentlyContinue
+    }
 }
 
 $sourceArtifact = Join-Path $projectRoot "target/$wasmTarget/release/tpsbar.wasm"
